@@ -1,12 +1,12 @@
 # Agent Handoff Eval
 
-[中文说明](docs/zh-CN.md) · [Evaluation protocol](docs/protocol.md) · [MIT](LICENSE)
+[中文说明](docs/zh-CN.md) · [Checkpoint capture](docs/capture.md) · [Evaluation protocol](docs/protocol.md) · [MIT](LICENSE)
 
 How many tokens does it take to finish **one correct task** after a context reset?
 
 This Python CLI reads local Codex and Claude Code histories, finds candidate checkpoints, and scores matched runs of native compaction and a handoff strategy. You can use any handoff implementation. The [agent-handoff](https://github.com/HaoPan036/agent-handoff) skill is optional.
 
-The five offline commands `scan`, `plan`, `replay`, `score` and `grade` make no model calls, send no context and never execute commands from a transcript. Use them to inspect historical usage and score trial outcomes separately. The optional `trial --live` command uses Codex on explicitly supplied text fixtures and consumes tokens.
+The offline commands `scan`, `plan`, `replay`, `capture`, `score` and `grade` make no model calls, send no context and never execute commands from a transcript. Use them to inspect historical usage and score trial outcomes separately. The optional `trial --live` command uses Codex on explicitly supplied text fixtures and consumes tokens.
 
 ## Try it with synthetic records
 
@@ -36,6 +36,20 @@ The cheaper arm violates scope once. Inspect which tasks each strategy failed be
 
 For an installed command, run `python3 -m pip install .` inside a virtual environment and use `handoff-eval` in place of `python3 run.py`.
 
+## Capture future checkpoints
+
+On macOS, the following opt-in setup adds a user-level `PreCompact` hook to Codex and Claude Code and registers a one-minute background poll. Replace the example directory with an existing trusted code repository. Choose `--client codex` or `--client claude` for one client.
+
+```sh
+python3 run.py capture install --client both --workspace-root "$HOME/projects/demo" --watch
+python3 run.py capture status
+python3 run.py capture list
+```
+
+**Open `/hooks` in the Codex CLI and review the new command.** Codex requires your trust before the hook can run. On other POSIX hosts omit `--watch` and use `capture poll` to confirm completed compactions.
+
+The collector saves local references to the original logs and can retain eligible uncommitted code under selected roots. Omit `--workspace-root` for references only. Keep the logs and the private store. A confirmed sample with a verified overlay can restore file contents into a fresh directory. See the [capture guide](docs/capture.md) for verification, privacy, pause, resume, uninstall and experiment planning.
+
 ## Use your own history
 
 ```sh
@@ -46,6 +60,7 @@ python3 run.py plan --limit 3 --start-only
 
 | Command | What it does |
 | --- | --- |
+| `capture` | Observe future compactions, verify saved cutoffs and prepare local replay plans. |
 | `scan` | Read main sessions, match compaction requests and structural handoff reads, and summarize token usage. |
 | `plan` | Rank candidate cut points and select at most one per session. Default output contains pseudonymous case IDs. |
 | `replay` | Match a saved start-of-turn plan to the original records. Check the next user input, turn completion, historical usage and environment dependencies. |
@@ -92,7 +107,7 @@ For a real run, replace `demo` after `--model` with an available model ID and ap
 
 ## Privacy
 
-Default roots are `~/.codex/{sessions,archived_sessions}` and `~/.claude/projects`. The CLI honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. An explicit `--history ROOT` replaces both sources with `ROOT/codex/{sessions,archived_sessions}` and `ROOT/claude/<project>`. It never falls back to home directories.
+Default roots are `~/.codex/{sessions,archived_sessions}` and `~/.claude/projects`. The CLI honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. For `scan`, `plan` and `replay`, an explicit `--history ROOT` replaces both sources with `ROOT/codex/{sessions,archived_sessions}` and `ROOT/claude/<project>`. It never falls back to home directories.
 
 `plan --private-dir NEW_DIRECTORY` writes a local index of session and fork identifiers plus unfilled scoring forms. `replay --snapshots` can copy private repository contents. Keep both outputs outside Git and do not publish them. Aggregate reports can still contain model names, dates and user-supplied check labels. Review all exports before sharing. Use synthetic data in issues and pull requests.
 

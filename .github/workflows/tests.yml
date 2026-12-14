@@ -34,3 +34,9 @@ jobs:
           handoff-eval trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
             --model demo --output "$demo/dry-run" --max-tokens 30000
           test ! -e "$demo/dry-run"
+          mkdir "$demo/codex" "$demo/claude"
+          CODEX_HOME="$demo/codex" CLAUDE_CONFIG_DIR="$demo/claude" handoff-eval capture --store "$demo/store" install
+          handoff-eval capture --store "$demo/store" report
+          handoff-eval capture --store "$demo/store" uninstall
+          test ! -e "$demo/codex/hooks.json"
+          test ! -e "$demo/claude/settings.json"

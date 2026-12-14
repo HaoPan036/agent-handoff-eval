@@ -12,6 +12,7 @@ import tempfile
 from threading import Thread
 import time
 
+from . import __version__
 from .common import usage
 
 
@@ -111,7 +112,7 @@ class Codex:
             self.proc = subprocess.Popen(cmd, cwd=self.cwd, env=env, stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             Thread(target=_pump, args=(self.proc.stdout, self.inbox), daemon=True).start()
-            self.call("initialize", {"clientInfo": {"name": "handoff_eval", "version": "0.2.0"},
+            self.call("initialize", {"clientInfo": {"name": "handoff_eval", "version": __version__},
                                      "capabilities": {"experimentalApi": True}})
             self._send({"method": "initialized", "params": {}})
             return self

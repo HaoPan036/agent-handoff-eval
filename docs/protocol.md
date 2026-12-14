@@ -1,6 +1,6 @@
 # How to measure a recovery strategy
 
-The five commands `scan`, `plan`, `replay`, `score` and `grade` run offline. They do not call models, transmit context or run transcript commands. Historical observations and new trials answer different questions.
+The commands `scan`, `plan`, `replay`, `capture`, `score` and `grade` run offline. They do not call models, transmit context or run transcript commands. Historical observations and new trials answer different questions.
 
 ## Decide what counts as success first
 
@@ -24,6 +24,8 @@ The projection multiplies the mean of the two windows' combined totals by the re
 **Claude Code.** Read top-level project transcripts. Exclude sidechains, synthetic compact summaries and API errors. Collapse repeated usage by request and message ID. Input includes cache creation, read and regular input once each. Deduplicate compaction boundaries by UUID, preferring a copy with usable observations on both sides. Read pre/post context metadata separately from actual adjacent request usage. A successful handoff Skill call and subsequent document read are tracked separately from structural reads alone.
 
 **Candidate selection.** The index names a preceding completed Codex turn or a complete Claude reply with no outstanding tool call. Prefer boundaries with no earlier observed ordinary request in the current turn. Then consider mid-turn cuts and uncertain histories. Within each tier choose the most recent eligible sessions. The inventory covers all detected boundaries before filtering. Select one per session, per client, with an optional exact historical model filter. A candidate can be unusable if the checkout or the original task cannot be reconstructed.
+
+For future sessions, [capture checkpoints](capture.md) before compaction. Use `capture plan` to join a confirmed hook to a recorded continuation. Keep observations made only after compaction separate from verified pre-compaction cases. Record eligibility and exclusion counts before comparing strategies.
 
 ## Prepare local trials
 
@@ -90,7 +92,7 @@ python3 run.py trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
   --model demo --output "$HOME/new-trial" --max-cases 1 --max-tokens 30000
 ```
 
-Without `--live`, this validates the inputs and prints the number of cases. Replace `demo` with a model available on your account and add `--live` to spend tokens. Choose a new output directory outside Git. Specify `--codex PATH` to select a trusted executable. The live adapter requires a POSIX host, a working file-backed Codex login and a compatible [Codex app server](https://developers.openai.com/codex/app-server/) with history injection and per-response rollout records. Tested with CLI 0.177.3. The adapter and its log format are version-sensitive. Claude Code is supported for offline recovery only.
+Without `--live`, this validates the inputs and prints the number of cases. Replace `demo` with a model available on your account and add `--live` to spend tokens. Choose a new output directory outside Git. Specify `--codex PATH` to select a trusted executable. The live adapter requires a POSIX host, a working file-backed Codex login and a compatible [Codex app server](https://developers.openai.com/codex/app-server/) with history injection and per-response rollout records. Tested with CLI 0.177.3. The adapter and its log format are version-sensitive. Claude Code supports local capture and offline recovery.
 
 Each fixture line contains exactly `case_id`, `history` (an ordered list of user and assistant role/text pairs), `question` and `fields` (field names mapped to string, integer or boolean). The separate rubric has `case_id` and `expected` with exactly those names and types. Cases are capped at 24 KiB of JSON and 16 fields each. By default only one case is allowed. Increase `--max-cases` deliberately. No automatic redaction occurs. Do not include credentials, raw session exports or untrusted instructions.
 

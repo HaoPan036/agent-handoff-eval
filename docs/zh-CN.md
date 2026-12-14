@@ -1,10 +1,10 @@
 # Agent Handoff Eval 使用指南
 
-[English](../README.md) · [实验设计和数据格式](protocol.md)
+[English](../README.md) · [采集与恢复详解](capture.md) · [实验设计和数据格式](protocol.md)
 
 这个工具用来回答一个问题。长任务中途换会话，写交接文档和原生压缩，哪一种能以更少的 Token 正确完成任务？
 
-历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`plan`、`replay`、`score` 和 `grade` 这五条命令都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
+历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`plan`、`replay`、`capture`、`score` 和 `grade`都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
 
 ## 先跑一遍合成样例
 
@@ -22,6 +22,66 @@ python3 run.py grade examples/probes/rubric.jsonl examples/probes/answers.jsonl
 `plan` 在临时目录里生成计划。`replay` 能从合成记录里核对出两个回合，其中一个发生了多次压缩，需要复核。报告里的 `new_tokens` 为 0，历史请求消耗另列。
 
 评分用的是另一组合成样例。两组各做四道题，分别通过两道。原生压缩总共用了 3,600 Token，平均每道成功的题消耗 1,800。交接组总共用了 3,300 Token，每道成功的题消耗 1,650，但违反了一次任务范围。这些是演示用的合成数据。
+
+## 在日常工作中积累样本
+
+例如，代码改到一半，一部分已经暂存，另一部分还在工作区。此时如果发生上下文压缩，单靠 Git 提交找不回这两份改动。`capture` 可以在压缩前记录日志位置，并保留指定代码目录中符合条件的改动。
+
+### 安装与确认
+
+以下是 macOS 上同时接入 Codex 和 Claude Code 的示例。把示例路径换成已有的可信代码仓库。只用一个客户端时，选 `--client codex` 或 `--client claude`。
+
+```sh
+python3 run.py capture install --client both --workspace-root "$HOME/projects/demo" --watch
+python3 run.py capture status
+python3 run.py capture list
+python3 run.py capture report
+```
+
+安装会在选定客户端的用户配置里追加 `PreCompact` 命令。`--watch` 在 macOS 注册每分钟运行一次的用户级定时任务，用于核对压缩是否完成。其他 POSIX 系统省略该选项，压缩后执行 `python3 run.py capture poll`。安装时已有的历史断点不会批量导入。
+
+用 `--exclude PATH` 可排除涉及隐私目录的整个 Git 仓库。`capture report` 按客户端给出采集覆盖情况，等待确认的样本不计入已完成的压缩次数。
+
+**Codex 可在桌面端打开「设置 → Hooks」，或在 CLI 输入 `/hooks`，核对并信任新命令。** 安装程序不会替你授予信任。Claude Code 可通过 `/hooks` 查看配置。状态中的 `registered` 只说明配置里能找到该命令，`watch_loaded` 表示定时任务已加载。发生压缩后，查看 `last` 和 `samples`，确认客户端是否实际触发采集。
+
+| 样本状态 | 含义 |
+| --- | --- |
+| `pending_pre` | 收到了压缩前事件，等待日志确认。压缩取消时可能一直停在这里。 |
+| `confirmed_pre` | 已匹配到对应压缩记录，接下来检查原日志和代码改动。 |
+| `observed_after` | 仅在事后发现压缩，无法据此复原压缩前的工作区。 |
+
+### 验证、恢复和导出计划
+
+从 `capture list` 复制样本 ID。恢复目标应是 Git 目录之外尚不存在的新目录，父目录需已存在。
+
+```sh
+sample="replace-with-sample-id"
+python3 run.py capture verify "$sample"
+python3 run.py capture restore "$sample" --trusted-root "$HOME/projects/demo" --to "$HOME/recovered-demo"
+```
+
+恢复要求 `confirmed_pre`、`prefix_verified` 和 `overlay_verified` 均通过，且本地仍有原仓库和历史提交对象。工具把代码文件还原到独立目录，保留原工作区。它不会重建暂存区、浏览器登录状态或外部服务。
+
+等压缩后的首次请求出现在历史里，可导出核验通过、位于回合开头的候选。每个会话最多选一个。新目录中的 `samples.json` 将评测案例关联到本机样本 ID。`pairs.jsonl` 是空白评分表，验收条件和任务成败需另行确定。
+
+```sh
+python3 run.py capture plan --private-dir "$HOME/checkpoint-plan"
+python3 run.py replay "$HOME/checkpoint-plan/anchors.jsonl" --json
+```
+
+### 数据范围与停用
+
+默认保存在 `~/.local/share/agent-handoff-eval`。本机记录会话标识、日志相对位置、字节范围、校验摘要和事件类型，不另存对话正文。删除或改写原日志可能使样本无法验证。采集本身不上传数据、不调用模型。
+
+`--workspace-root` 只限定哪些仓库可保存代码，选定客户端的其他会话仍可能记录日志元数据。可重复指定多个代码目录，省略该选项时只记录日志引用。符合条件的已暂存、未暂存和未跟踪源文件可能以完整文件内容留在本机。敏感信息过滤不能保证识别所有秘密，请将私有目录排除在 Git 和云同步之外。
+
+```sh
+python3 run.py capture pause
+python3 run.py capture resume
+python3 run.py capture uninstall
+```
+
+暂停期间跳过采集，恢复后从新的时间点继续。卸载保留已采集样本，只移除本工具安装且未经修改的配置。更换采集范围或升级采集程序前先卸载。详见[字段、容量限制和适配方式](capture.md)。Cursor 和 Antigravity 尚未接入。
 
 ## 从自己的会话里挑题
 
@@ -87,7 +147,7 @@ python3 run.py trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
   --model demo --output "$HOME/new-trial" --max-cases 1 --max-tokens 30000
 ```
 
-默认只校验输入。把模型名 `demo` 换成可用的模型 ID，加 `--live` 后才会将题目发往 Codex 服务并消耗 Token。输出目录必须是 Git 之外的新目录。需要 POSIX 系统、文件形式的 Codex 登录状态和兼容的客户端。可用 `--codex PATH` 指定程序。Claude Code 目前支持离线核验。
+默认只校验输入。把模型名 `demo` 换成可用的模型 ID，加 `--live` 后才会将题目发往 Codex 服务并消耗 Token。输出目录必须是 Git 之外的新目录。需要 POSIX 系统、文件形式的 Codex 登录状态和兼容的客户端。可用 `--codex PATH` 指定程序。Claude Code 目前支持本地采集与离线核验。
 
 两组先读完全相同的前文。一组执行原生压缩，另一组让模型写一段 Markdown 交接，用新会话读这段交接。准备结束后再给相同的新问题，答案留在本地做严格匹配。这里测的是文字接续，交接组不调用完整的 handoff 技能。每题交替先跑哪一组。
 

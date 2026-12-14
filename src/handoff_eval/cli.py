@@ -26,6 +26,8 @@ def parser():
     local = argparse.ArgumentParser(add_help=False)
     local.add_argument("--history", type=Path, help="use only ROOT/codex and ROOT/claude, never your home")
     local.add_argument("--json", action="store_true", help="emit a machine-readable report")
+    from . import capture
+    capture.arguments(commands)
     history = argparse.ArgumentParser(add_help=False, parents=[local])
     history.add_argument("--client", choices=("both", "claude", "codex"), default="both")
     history.add_argument("--before", help="exclude events at or after this ISO 8601 timestamp with zone")
@@ -73,6 +75,9 @@ def _paths(args):
 
 
 def run(args):
+    if args.command == "capture":
+        from .capture import run as capture_run
+        return capture_run(args)
     if args.command == "trial":
         from .trial import trial
         return trial(args.fixtures, args.rubric, model=args.model, executable=args.codex,
@@ -213,7 +218,9 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         result = run(args)
-        if args.json:
+        if result is None:
+            return 0
+        if args.json or args.command == "capture":
             print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             _text(result)
