@@ -1,0 +1,6 @@
+{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"content":"Summarize the demo task."}}
+{"type":"assistant","uuid":"00000000-0000-4000-8000-000000000010","timestamp":"2026-01-01T00:00:01Z","requestId":"req-demo-1","message":{"model":"demo-model","id":"msg-demo-1","usage":{"input_tokens":300,"cache_read_input_tokens":500,"cache_creation_input_tokens":200,"output_tokens":12},"stop_reason":"end_turn","content":[{"type":"text","text":"The sample task is ready for review."}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:01.5Z","message":{"content":"Review it now."}}
+{"type":"system","timestamp":"2026-01-01T00:00:02Z","uuid":"00000000-0000-4000-8000-000000000011","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":1012,"postTokens":170}}
+{"type":"user","timestamp":"2026-01-01T00:00:03Z","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"content":"Demo review is pending."}}
+{"type":"assistant","uuid":"00000000-0000-4000-8000-000000000012","timestamp":"2026-01-01T00:00:05Z","requestId":"req-demo-2","message":{"model":"demo-model","id":"msg-demo-2","usage":{"input_tokens":150,"cache_read_input_tokens":100,"cache_creation_input_tokens":50,"output_tokens":20},"stop_reason":"end_turn","content":[{"type":"text","text":"The demo task passes review."}]}}

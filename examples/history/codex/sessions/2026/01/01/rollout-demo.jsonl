@@ -1,0 +1,21 @@
+{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"demo-thread","source":"cli","cwd":"demo-project","git":{"commit_hash":"a1b2c3d4e5f6"}}}
+{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"timestamp":"2026-01-01T00:00:02Z","type":"turn_context","payload":{"turn_id":"turn-1","model":"demo-model"}}
+{"timestamp":"2026-01-01T00:00:03Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-1","response_id":"lead","usage":{"input_tokens":100,"output_tokens":10,"cached_input_tokens":0,"total_tokens":110}}}
+{"timestamp":"2026-01-01T00:00:04Z","type":"response_item","payload":{"type":"function_call","call_id":"demo-read","arguments":"cat HANDOFF.md"}}
+{"timestamp":"2026-01-01T00:00:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"demo-read","output":"HEAD: a1b2c3d\n1. Objective and scope\n2. Verified current state\n9. Next concrete task\n11. Handoff history"}}
+{"timestamp":"2026-01-01T00:00:06Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-1","response_id":"h1","usage":{"input_tokens":200,"output_tokens":10,"cached_input_tokens":100,"total_tokens":210}}}
+{"timestamp":"2026-01-01T00:00:07Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-1","response_id":"h2","usage":{"input_tokens":210,"output_tokens":10,"cached_input_tokens":100,"total_tokens":220}}}
+{"timestamp":"2026-01-01T00:00:08Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-1","response_id":"h3","usage":{"input_tokens":220,"output_tokens":10,"cached_input_tokens":100,"total_tokens":230}}}
+{"timestamp":"2026-01-01T00:00:09Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}
+{"timestamp":"2026-01-01T00:00:10Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-2"}}
+{"timestamp":"2026-01-01T00:00:11Z","type":"turn_context","payload":{"turn_id":"turn-2","model":"demo-model"}}
+{"timestamp":"2026-01-01T00:00:12Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"compact-start","usage":{"input_tokens":1500,"output_tokens":50,"cached_input_tokens":800,"total_tokens":1550}}}
+{"timestamp":"2026-01-01T00:00:13Z","type":"compacted","payload":{"compaction_response_id":"compact-start","message":"","replacement_history":[{"type":"compaction","encrypted_content":"synthetic-placeholder"}]}}
+{"timestamp":"2026-01-01T00:00:14Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"c1","usage":{"input_tokens":300,"output_tokens":10,"cached_input_tokens":150,"total_tokens":310}}}
+{"timestamp":"2026-01-01T00:00:15Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"c2","usage":{"input_tokens":310,"output_tokens":10,"cached_input_tokens":150,"total_tokens":320}}}
+{"timestamp":"2026-01-01T00:00:16Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"c3","usage":{"input_tokens":320,"output_tokens":10,"cached_input_tokens":150,"total_tokens":330}}}
+{"timestamp":"2026-01-01T00:00:17Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"compact-mid","usage":{"input_tokens":1800,"output_tokens":60,"cached_input_tokens":900,"total_tokens":1860}}}
+{"timestamp":"2026-01-01T00:00:18Z","type":"compacted","payload":{"compaction_response_id":"compact-mid","message":"Synthetic summary"}}
+{"timestamp":"2026-01-01T00:00:19Z","type":"token_usage_record","payload":{"thread_id":"demo-thread","turn_id":"turn-2","response_id":"after-mid","usage":{"input_tokens":340,"output_tokens":10,"cached_input_tokens":100,"total_tokens":350}}}
+{"timestamp":"2026-01-01T00:00:20Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-2"}}

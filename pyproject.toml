@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-handoff-eval"
+version = "0.1.0"
+description = "Offline analysis of agent context recovery and paired task evaluation"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+dependencies = []
+
+[project.scripts]
+handoff-eval = "handoff_eval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

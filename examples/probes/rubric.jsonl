@@ -1,0 +1,2 @@
+{"case_id":"override","checkpoint_id":"revision-2","expected":{"new_limit":12,"csv_allowed":false,"export_format":"json"}}
+{"case_id":"scope","checkpoint_id":"revision-7","expected":{"project":"alpha","allow_other_project_rule":false,"api_unchanged":true}}
