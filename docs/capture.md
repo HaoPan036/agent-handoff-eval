@@ -28,6 +28,19 @@ Installation saves a versioned local copy of the collector, records the selected
 
 The installer preserves unrelated hook entries and leaves client trust controls unchanged. `registered: true` confirms a matching configuration entry only. Check actual delivery after the next compaction, especially if you use more than one client build or interface.
 
+## Upgrade an existing installation
+
+Use the same Python executable and store as the original install. Run these commands from the updated checkout.
+
+```sh
+python3 run.py capture upgrade
+python3 run.py capture status
+```
+
+The upgrade checks the original runtime, registered commands and ownership receipts. It replaces the collector hooks and refreshes the macOS timer when enabled. It retains the sampling baseline, existing samples, scope, exclusions and pause state. A repeated upgrade to the same runtime returns `already_current`. Review the changed command in Codex `/hooks`. A registered command still requires client trust.
+
+The store records capture events in a private, rotating `capture-events.jsonl` journal. Inspect [process logs](audit.md#process-logs) for outcomes and limits.
+
 ## Check the first sample
 
 ```sh
@@ -93,7 +106,7 @@ python3 run.py capture plan --private-dir "$HOME/checkpoint-plan"
 python3 run.py replay "$HOME/checkpoint-plan/anchors.jsonl" --json
 ```
 
-The plan selects at most one verified, confirmed start-of-turn boundary per session with a recorded continuation. An eligible transcript may still require unavailable files or services. The directory contains private `anchors.jsonl`, blank `pairs.jsonl` and a `samples.json` map from case IDs to local sample IDs. Use the same client history locations for replay. The ordinary `replay --snapshots` option exports the committed tree. Use `capture restore` with the mapped ID when you need the captured edits.
+The plan selects at most one verified, confirmed start-of-turn boundary per session with a recorded continuation. An eligible transcript may still require unavailable files or services. The directory contains private `anchors.jsonl`, blank `pairs.jsonl` and a `samples.json` map from case IDs to local sample IDs. It also contains a [token audit and event log](audit.md). Pass `--tokscale` with a trusted absolute path to check the selected usage with an additional parser offline. Use the same client history locations for replay. The ordinary `replay --snapshots` option exports the committed tree. Use `capture restore` with the mapped ID when you need the captured edits.
 
 Freeze the acceptance criteria separately and restore two independent copies for paired execution. Capture does not invent a rubric, mark a task successful or send it to a model. Report the numbers of pending, observed, confirmed and eligible samples alongside exclusions to show which tasks the benchmark represents. See the [evaluation protocol](protocol.md).
 

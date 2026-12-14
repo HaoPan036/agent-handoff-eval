@@ -1,12 +1,12 @@
 # Agent Handoff Eval
 
-[中文说明](docs/zh-CN.md) · [Checkpoint capture](docs/capture.md) · [Evaluation protocol](docs/protocol.md) · [MIT](LICENSE)
+[中文说明](docs/zh-CN.md) · [Checkpoint capture](docs/capture.md) · [Evaluation protocol](docs/protocol.md) · [Changelog](CHANGELOG.md) · [Development log](docs/development-log.md) · [MIT](LICENSE)
 
 How many tokens does it take to finish **one correct task** after a context reset?
 
 This Python CLI reads local Codex and Claude Code histories, finds candidate checkpoints, and scores matched runs of native compaction and a handoff strategy. You can use any handoff implementation. The [agent-handoff](https://github.com/HaoPan036/agent-handoff) skill is optional.
 
-The offline commands `scan`, `plan`, `replay`, `capture`, `score` and `grade` make no model calls, send no context and never execute commands from a transcript. Use them to inspect historical usage and score trial outcomes separately. The optional `trial --live` command uses Codex on explicitly supplied text fixtures and consumes tokens.
+The offline commands `scan`, `audit`, `plan`, `replay`, `capture`, `score` and `grade` make no model calls, send no context and never execute commands from a transcript. Use them to inspect historical usage and score trial outcomes separately. The optional `trial --live` command uses Codex on explicitly supplied text fixtures and consumes tokens.
 
 ## Try it with synthetic records
 
@@ -62,12 +62,13 @@ python3 run.py plan --limit 3 --start-only
 | --- | --- |
 | `capture` | Observe future compactions, verify saved cutoffs and prepare local replay plans. |
 | `scan` | Read main sessions, match compaction requests and structural handoff reads, and summarize token usage. |
+| `audit` | Check main-session token counts, linked compactions and discrepancies. See [usage checks and process logs](docs/audit.md). |
 | `plan` | Rank candidate cut points and select at most one per session. Default output contains pseudonymous case IDs. |
 | `replay` | Match a saved start-of-turn plan to the original records. Check the next user input, turn completion, historical usage and environment dependencies. |
 | `grade` | Evaluate structured answers against a separate reference file, then calculate paired metrics. |
 | `score` | Aggregate completed checks, violations and disjoint token costs by client and model. |
 
-Add `--json` for machine-readable output. For `scan` and `plan`, use `--before 2026-01-03T00:00:00Z` for an exclusive event cutoff. Empty samples have a count of zero and no estimate.
+Add `--json` for machine-readable output. For `scan`, `plan` and `audit`, use `--before 2026-01-03T00:00:00Z` for an exclusive event cutoff. Empty samples have a count of zero and no estimate.
 
 The main metric is **total tokens across all attempts divided by successful tasks**. Include setup, recovery, execution, verification, retries, failed tasks and children exactly once. A pass requires every mandatory check and no scope violation. With zero passes the result is undefined (`null`).
 
@@ -79,6 +80,8 @@ Choose a new directory outside Git. Use the same history source for both command
 python3 run.py plan --start-only --limit 3 --private-dir "$HOME/handoff-trial-01"
 python3 run.py replay "$HOME/handoff-trial-01/anchors.jsonl" --json
 ```
+
+Each private plan now includes `audit.json` and a UTC `events.jsonl` journal. Read the [audit guide](docs/audit.md) before using historical costs. The default audit runs locally with no additional dependencies. Pass `--tokscale /absolute/path/to/tokscale` for an optional offline comparison using de-identified usage records.
 
 A verified case links the recorded checkpoint, compaction and next user input. Check its `status` and `warnings` before selecting it. Replay inspects existing records without forking a session or generating an answer. Historical usage remains separate from new token consumption. Missing compaction usage is `null`.
 
@@ -109,7 +112,7 @@ For a real run, replace `demo` after `--model` with an available model ID and ap
 
 Default roots are `~/.codex/{sessions,archived_sessions}` and `~/.claude/projects`. The CLI honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. For `scan`, `plan` and `replay`, an explicit `--history ROOT` replaces both sources with `ROOT/codex/{sessions,archived_sessions}` and `ROOT/claude/<project>`. It never falls back to home directories.
 
-`plan --private-dir NEW_DIRECTORY` writes a local index of session and fork identifiers plus unfilled scoring forms. `replay --snapshots` can copy private repository contents. Keep both outputs outside Git and do not publish them. Aggregate reports can still contain model names, dates and user-supplied check labels. Review all exports before sharing. Use synthetic data in issues and pull requests.
+`plan --private-dir NEW_DIRECTORY` writes a local index of session and fork identifiers, unfilled scoring forms, a usage audit and an event journal. `replay --snapshots` can copy private repository contents. Keep both outputs outside Git and do not publish them. Aggregate reports can still contain model names, dates and user-supplied check labels. Review all exports before sharing. Use synthetic data in issues and pull requests.
 
 ## Development
 

@@ -1,10 +1,10 @@
 # Agent Handoff Eval 使用指南
 
-[English](../README.md) · [采集与恢复详解](capture.md) · [实验设计和数据格式](protocol.md)
+[English](../README.md) · [采集与恢复详解](capture.md) · [实验设计和数据格式](protocol.md) · [开发过程](development-log.md) · [版本记录](../CHANGELOG.md)
 
 这个工具用来回答一个问题。长任务中途换会话，写交接文档和原生压缩，哪一种能以更少的 Token 正确完成任务？
 
-历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`plan`、`replay`、`capture`、`score` 和 `grade`都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
+历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`audit`、`plan`、`replay`、`capture`、`score` 和 `grade` 都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
 
 ## 先跑一遍合成样例
 
@@ -49,6 +49,12 @@ python3 run.py capture report
 | `pending_pre` | 收到了压缩前事件，等待日志确认。压缩取消时可能一直停在这里。 |
 | `confirmed_pre` | 已匹配到对应压缩记录，接下来检查原日志和代码改动。 |
 | `observed_after` | 仅在事后发现压缩，无法据此复原压缩前的工作区。 |
+
+### 升级采集器与查看过程日志
+
+用首次安装时的 Python 运行 `python3 run.py capture upgrade`，再用 `python3 run.py capture status` 确认注册情况。升级沿用原来的样本、采集起点、已读位置、目录范围、排除项和暂停状态。Codex 的命令有变化时，需在「设置 → Hooks」或 `/hooks` 中重新核对并信任。
+
+默认的采集过程日志在 `~/.local/share/agent-handoff-eval/capture-events.jsonl`。如果指定了 `--store`，就在对应目录查看。日志记录 UTC 时间、采集阶段、固定状态码和计数。比如，`pending_pre` 表示已收到压缩前事件，`confirmed_pre` 表示后来在日志里找到了对应压缩。健康的空轮询不写日志。单个文件上限 1 MiB，另保留前一份。日志写入失败不影响采集。
 
 ### 验证、恢复和导出计划
 
@@ -113,6 +119,28 @@ python3 run.py plan --client codex --start-only --limit 3 \
 ```
 
 `anchors.jsonl` 保存原始会话和分叉标识，仅供本地使用。`pairs.jsonl` 是待填的评分表。未测字段为 `null`，不会按零消耗或验收成功处理。真正的零消耗才能填 0。历史模型用 `--model` 筛选，正式实验可用 `--target-model` 指定两组实际使用的同一模型标签。工具不会替你切换模型。
+
+## 在实验前核对 Token
+
+`plan --private-dir` 和 `capture plan` 都会生成 `audit.json` 和 `events.jsonl`。前者记录所选主会话的用量，后者记录检查顺序、UTC 时间和差异原因。核验范围包括断点前的历史，不含子任务。`replay` 只观察对应断点和续接窗口。两者统计范围不同，核验总量不能直接填入实验评分表。
+
+可先用仓库自带的合成记录验证。示例有 10 个请求，总计 5,490 Token，其中两次压缩共计 3,410 Token。
+
+```sh
+python3 run.py audit --client codex examples/history/codex/sessions/2026/01/01/rollout-demo.jsonl --json
+```
+
+| 状态 | 处理方式 |
+| --- | --- |
+| `matched` | 可用计量相符，仍要单独验证任务现场和验收条件。 |
+| `recorded_only` | 只有逐请求记录，缺少可比较的第二个来源。 |
+| `counter_only` | 只有累计量，无法分摊到具体请求。 |
+| `mismatch` | 核对请求数和差额。差额等于对照值减去本项目的逐请求总量。 |
+| `review` | 检查未结束轮次、计数回退、缺失的压缩费用、文件变动或外部工具失败。 |
+
+默认不调用外部程序对账。若已有可信的 Tokscale，可在 `audit`、`plan --private-dir` 或 `capture plan` 后添加 `--tokscale /绝对路径/tokscale`。工具在一次性的本地目录中用替换过标识、时间和模型的计量记录核对总量。不会传入对话正文、代码或原始路径。见[核验说明](audit.md)。
+
+Claude Code 日志给出的压缩前后上下文大小无法说明压缩请求花了多少 Token。这一项缺失时，`compaction_total` 保留为 `null`。`trial --live` 在独立的实验目录记录每次请求和已确认用量，预演不写文件。
 
 ## 离线回放一份计划
 

@@ -48,7 +48,7 @@ def _stream(path: Path):
             raise ValueError("Could not read a compressed transcript. Check zstd and file integrity.")
 
 
-def records(path: Path, before: str | None, counts: Counter):
+def records(path: Path, before: str | None, counts: Counter, *, token_counts=False):
     """Stream objects, retaining undated metadata and counting incomplete rows."""
     cutoff = utc_stamp(before) if before else None
     if path.is_symlink():
@@ -62,7 +62,7 @@ def records(path: Path, before: str | None, counts: Counter):
             if line.startswith(b'{"timestamp":"'):
                 start = line[:128]
                 if b'","type":"event_msg","payload":{"type":"' in start:
-                    if not any(tag in start for tag in (
+                    if not (token_counts and b'"token_count"' in start) and not any(tag in start for tag in (
                         b'"task_started"', b'"task_complete"', b'"turn_aborted"',
                         b'"turn_started"', b'"turn_complete"', b'"turn_completed"', b'"task_aborted"'
                     )):

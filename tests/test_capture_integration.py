@@ -124,7 +124,13 @@ class Pipeline(unittest.TestCase):
             for value in ("never record this", "demo task", "Write the review now."):
                 self.assertNotIn(value, record)
         plan = self.base / "bundle"
-        self.assertEqual(self.cli("plan", "--private-dir", plan)["cases"], 2)
+        exported = self.cli("plan", "--private-dir", plan)
+        self.assertEqual(exported["cases"], 2)
+        audit = json.loads((plan / "audit.json").read_text())
+        self.assertEqual(exported["audit"], audit["summary"])
+        self.assertEqual(audit["summary"]["sessions"], 2)
+        self.assertEqual({c["request_total"] for c in audit["cases"]}, {3280, 1332})
+        self.assertIn('"event": "finished"', (plan / "events.jsonl").read_text())
         self.assertEqual(set(json.loads((plan / "samples.json").read_text()).values()), {r["id"] for r in result})
         self.cli("uninstall")
         self.assertFalse((self.codex / "hooks.json").exists())

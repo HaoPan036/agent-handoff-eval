@@ -27,6 +27,9 @@ jobs:
           handoff-eval scan --history examples/history
           demo="$(mktemp -d)"
           handoff-eval plan --history examples/history --start-only --private-dir "$demo/plan"
+          python -c 'import json, sys; assert json.load(sys.stdin)["summary"]["sessions"] == 2' < "$demo/plan/audit.json"
+          test -s "$demo/plan/events.jsonl"
+          handoff-eval audit --client codex examples/history/codex/sessions/2026/01/01/rollout-demo.jsonl
           handoff-eval replay "$demo/plan/anchors.jsonl" --history examples/history --json > "$demo/replay.json"
           python -c 'import json, sys; assert json.load(sys.stdin)["summary"]["verified"] == 2' < "$demo/replay.json"
           handoff-eval score examples/pairs.jsonl
@@ -36,6 +39,7 @@ jobs:
           test ! -e "$demo/dry-run"
           mkdir "$demo/codex" "$demo/claude"
           CODEX_HOME="$demo/codex" CLAUDE_CONFIG_DIR="$demo/claude" handoff-eval capture --store "$demo/store" install
+          handoff-eval capture --store "$demo/store" upgrade
           handoff-eval capture --store "$demo/store" report
           handoff-eval capture --store "$demo/store" uninstall
           test ! -e "$demo/codex/hooks.json"

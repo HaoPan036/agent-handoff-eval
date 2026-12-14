@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from . import capture_observe, capture_source, capture_workspace
+from . import capture_journal, capture_observe, capture_source, capture_workspace
 
 
 def now():
@@ -182,7 +182,11 @@ def record(store, config, client, path, *, hook=None, offset=None):
             save(work / "sample.json", dict(version=1, id=key, captured_at=captured,
                                            ref=ref, workspace=workspace, status=status))
             work.rename(location / key)
-        return status
+    capture_journal.emit(store, "workspace", workspace["status"], client=client, counts={
+        "changes": len(workspace.get("changes", [])),
+        "excluded": sum(workspace.get("skipped", {}).values()),
+    })
+    return status
 
 
 def hook_event(store, config, client, raw):
@@ -190,6 +194,7 @@ def hook_event(store, config, client, raw):
     result = "ignored"
     if (store / "paused").exists() or not config.get("enabled"):
         return
+    capture_journal.emit(store, "pre_hook", "started", client=client)
     try:
         event = json.loads(raw)
         if isinstance(event, dict) and isinstance(event.get("transcript_path"), str):
@@ -198,8 +203,11 @@ def hook_event(store, config, client, raw):
         result = str(exc)
     except BlockingIOError:
         result = "busy"
-    except (KeyError, OSError, ValueError, TypeError, RecursionError):
+    except OSError:
+        result = "io_error"
+    except (KeyError, ValueError, TypeError, RecursionError):
         result = "invalid_event"
+    capture_journal.emit(store, "pre_hook", result, client=client)
     save(store / ("last-" + client + ".json"), dict(time=now(), result=result))
 
 
@@ -211,6 +219,7 @@ def baseline(store, config):
         info = capture_observe.poll(roots(config), cursor, lambda *_: None)
         save(store / "last-poll.json", dict(status="baseline", time=now(), log_files=info["files"],
                                            errors=info["errors"], outcomes={}))
+    capture_journal.emit(store, "baseline", "checked", counts=info)
 
 
 def poll(store, config):
@@ -225,15 +234,27 @@ def poll(store, config):
             outcome = str(exc)
         except (ValueError, TypeError, KeyError, RecursionError):
             outcome = "invalid_event"
+        capture_journal.emit(store, "boundary", outcome, client=client)
         stats[outcome] += 1
 
-    cursor = private(store / "cursor")
-    with lock(cursor):
-        info = capture_observe.poll(roots(config), cursor, emit)
-        report = dict(status="checked", time=now(), log_files=info["files"],
-                      errors=info["errors"], deferred=info["deferred"],
-                      oversized=info["oversized"], outcomes=dict(stats))
-        save(store / "last-poll.json", report)
+    try:
+        cursor = private(store / "cursor")
+        with lock(cursor):
+            info = capture_observe.poll(roots(config), cursor, emit)
+            report = dict(status="checked", time=now(), log_files=info["files"],
+                          errors=info["errors"], deferred=info["deferred"],
+                          oversized=info["oversized"], outcomes=dict(stats))
+            save(store / "last-poll.json", report)
+    except Exception as exc:
+        reason = "failed"
+        if isinstance(exc, BlockingIOError):
+            reason = "busy"
+        elif isinstance(exc, OSError):
+            reason = "io_error"
+        capture_journal.emit(store, "poll", reason)
+        raise
+    if stats or info["errors"] or info["deferred"] or info["oversized"]:
+        capture_journal.emit(store, "poll", "checked", counts=info)
     return report
 
 
@@ -286,10 +307,10 @@ def report(store, config):
     return dict(kind="capture_coverage", clients=grouped)
 
 
-def export_plan(store, config, output):
+def export_plan(store, config, output, *, executable=None):
     """Bind verified pre-hooks to the standard replay format only after the subsequent request exists."""
     from . import claude, codex, planning
-    candidates, selected, links = {}, [], {}
+    candidates, selected, links, sources = {}, [], {}, {}
     for item in samples(store):
         if item["status"] != "confirmed_pre":
             continue
@@ -298,7 +319,7 @@ def export_plan(store, config, output):
     for name, client in (("codex", codex), ("claude", claude)):
         if not any(k[0] == name for k in candidates):
             continue
-        _, events = client.scan(roots(config)[name])
+        _, events = client.scan(roots(config)[name], sources=sources)
         matched = [e for e in events if (name, e["session_id"], e["boundary_id"]) in candidates
                    and e.get("after_input") is not None]
         for event in planning.select(matched, len(matched), start_only=True):
@@ -308,6 +329,8 @@ def export_plan(store, config, output):
                 links[planning.key(event)] = item["id"]
     if not selected:
         raise ValueError("No confirmed, verifiable start-of-turn samples with a continuation yet")
-    planning.export(output, selected, None, ["task_passed", "scope_preserved"])
+    from .audit import check_plan
+    output = planning.export(output, selected, None, ["task_passed", "scope_preserved"])
     save(output / "samples.json", links)
-    return dict(status="exported", cases=len(links))
+    return dict(status="exported", cases=len(links), audit=check_plan(
+        output, selected, sources, executable=executable))

@@ -1,6 +1,7 @@
 """Run paired, text-only recall probes. No imports from either history parser."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -80,7 +81,10 @@ def _new_directory(directory):
 
 
 def _append(path, data):
-    with path.open("a", encoding="utf-8") as file:
+    if path.name == "events.jsonl":
+        data = dict(data, time=datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"))
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8") as file:
         file.write(json.dumps(data, sort_keys=True) + "\n")
         file.flush()
         os.fsync(file.fileno())
@@ -145,6 +149,7 @@ def trial(fixtures: Path, rubric: Path, *, model: str, executable: str, output: 
                       else "measurement_error")
     else:
         report.update(status="complete", results=score(pairs))
-    _append(journal, dict(event="finished", status=report["status"]))
+    _append(journal, dict(event="finished", status=report["status"], stopped=report.get("stopped"),
+                          measured_tokens=report["measured_tokens"], completed_pairs=report["completed_pairs"]))
     (directory / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

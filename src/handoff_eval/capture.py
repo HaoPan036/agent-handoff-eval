@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ import shlex
 import sys
 import tempfile
 
-from . import capture_hooks, capture_launch, capture_store as db, capture_workspace
+from . import capture_hooks, capture_journal, capture_launch, capture_store as db, capture_workspace
 
 _DEFAULT = Path.home() / ".local" / "share" / "agent-handoff-eval"
 _LAUNCHER = b"""import sys
@@ -25,7 +26,7 @@ def arguments(commands):
     cmd = commands.add_parser("capture", help="local compaction checkpoints and workspace recovery")
     cmd.add_argument("--store", type=Path, default=_DEFAULT, help="private directory outside Git")
     actions = cmd.add_subparsers(dest="action", required=True)
-    for action in ("install", "status", "list", "report", "poll", "hook", "pause", "resume",
+    for action in ("install", "upgrade", "status", "list", "report", "poll", "hook", "pause", "resume",
                    "uninstall", "verify", "restore", "plan"):
         p = actions.add_parser(action)
         p.add_argument("--json", action="store_true")
@@ -45,21 +46,31 @@ def arguments(commands):
             p.add_argument("--to", required=True, type=Path, help="new private copy outside Git")
         if action == "plan":
             p.add_argument("--private-dir", required=True, type=Path)
+            p.add_argument("--tokscale", type=Path, metavar="ABSOLUTE_PATH",
+                           help="check with a trusted offline Tokscale during plan export only")
 
 
-def _bundle(store):
-    """Use a content-addressed copy, independent of subsequent edits in a checkout."""
-    source = Path(__file__).parent
+def _runtime_files(source):
     files = {"run.py": _LAUNCHER}
     for path in sorted(source.glob("*.py")):
         if path.is_symlink() or not path.is_file():
             raise ValueError("Invalid runtime source")
         files["handoff_eval/" + path.name] = path.read_bytes()
+    return files
+
+
+def _digest(files):
     digest = hashlib.sha256()
     for name, content in files.items():
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
+    return digest.hexdigest()[:20]
+
+
+def _bundle(store):
+    """Use a content-addressed copy, independent of subsequent edits in a checkout."""
+    files = _runtime_files(Path(__file__).parent)
     base = db.private(store / "runtime")
-    directory = base / digest.hexdigest()[:20]
+    directory = base / _digest(files)
     if not directory.exists():
         with tempfile.TemporaryDirectory(dir=base) as temp:
             new = Path(temp) / "build"
@@ -146,6 +157,61 @@ def _install(store, args):
     return dict(status="installed", hooks=hooks, watch=args.watch, workspace_roots=len(allowed))
 
 
+def _check_runtime(store, config):
+    # A rollback may re-register the old timer. Never pass arbitrary saved argv to launchd.
+    argv = config.get("argv")
+    if not isinstance(argv, list) or len(argv) != 8 or not isinstance(argv[4], str):
+        raise ValueError("Invalid installed capture command")
+    runtime = Path(argv[4]).parent
+    expected = [sys.executable, "-I", "-S", "-B", str(runtime / "run.py"), "capture", "--store", str(store)]
+    package = runtime / "handoff_eval"
+    if (argv != expected or runtime.parent != store / "runtime" or runtime.resolve() != runtime
+            or package.is_symlink() or not package.is_dir()
+            or {p.name for p in runtime.iterdir()} != {"run.py", "handoff_eval"}
+            or any(p.suffix != ".py" for p in package.iterdir())
+            or (runtime / "run.py").is_symlink() or not (runtime / "run.py").is_file()
+            or (runtime / "run.py").read_bytes() != _LAUNCHER
+            or _digest(_runtime_files(package)) != runtime.name):
+        raise ValueError("Verify the original runtime and use the same Python executable to upgrade")
+    for client, path in _paths(config).items():
+        name = {"codex": "hooks.json", "claude": "settings.json"}.get(client)
+        root = path.parent / "projects" if client == "claude" else path.parent
+        if not path.is_absolute() or path.name != name or str(root) != config["roots"].get(client):
+            raise ValueError("Invalid installed client settings")
+
+
+def _upgrade(store, config):
+    """Change runtime references only. Preserve the capture baseline and saved samples."""
+    if not config.get("enabled"):
+        raise ValueError("Capture is not installed")
+    _check_runtime(store, config)
+    updated = dict(config, argv=_bundle(store))
+    changed = updated != config
+    if changed:
+        _check_runtime(store, updated)
+    location = store / "config.json"
+    with db.lock(db.private(store / "cursor")), db.lock(db.private(store / "samples")), \
+            capture_hooks.upgrading(_paths(config), _commands(config), _commands(updated), store), \
+            ExitStack() as rollback:
+        if db.read(location) != config:
+            raise ValueError("Capture configuration changed during upgrade")
+        if changed and config["watch"]:
+            if not capture_launch.loaded(store):
+                raise ValueError("Expected a registered capture timer. Existing settings were preserved.")
+            old, new = config["argv"] + ["poll"], updated["argv"] + ["poll"]
+            rollback.callback(capture_launch.enable, store, old)
+            capture_launch.disable(store, old)
+            rollback.callback(capture_launch.disable, store, new)
+            capture_launch.enable(store, new)
+        if changed:
+            db.save(location, updated)
+        rollback.pop_all()
+    if changed:
+        capture_journal.emit(store, "upgrade", "upgraded")
+    return dict(status="upgraded" if changed else "already_current", watch=config["watch"],
+                runtime=Path(updated["argv"][4]).parent.name, paused=(store / "paused").exists())
+
+
 def _status(store, config):
     summary = Counter()
     total = 0
@@ -161,6 +227,7 @@ def _status(store, config):
         if file.exists():
             recent[source] = db.read(file)
     return dict(status=state if config["enabled"] else "uninstalled", registered=registered,
+                runtime=Path(config["argv"][4]).parent.name,
                 watch_loaded=bool(config["watch"] and capture_launch.loaded(store)),
                 last=recent, samples=dict(summary), workspace_roots=len(config["workspaces"]),
                 exclusions=len(config.get("excluded", [])), overlay_bytes=total, capacity_reached=sum(summary.values()) >= config["max_samples"]
@@ -189,6 +256,8 @@ def run(args):
     config = db.read(location)
     if args.action == "status":
         return _status(store, config)
+    if args.action == "upgrade":
+        return _upgrade(store, config)
     if args.action == "uninstall":
         with db.lock(db.private(store / "samples")):
             db.save(location, dict(config, enabled=False))
@@ -219,7 +288,7 @@ def run(args):
         return dict(samples=[db.public(item) for item in sorted(
             db.samples(store), key=lambda s: s["captured_at"], reverse=True)])
     if args.action == "plan":
-        return db.export_plan(store, config, args.private_dir.expanduser())
+        return db.export_plan(store, config, args.private_dir.expanduser(), executable=args.tokscale)
     item = db.sample(store, args.sample_id)
     result = db.verify(store, config, item)
     if args.action == "verify":

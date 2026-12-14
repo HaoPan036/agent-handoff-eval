@@ -35,10 +35,11 @@ python3 run.py plan --client codex --limit 3 --start-only \
   --private-dir "$HOME/handoff-trial-01"
 ```
 
-The directory must be new and outside a Git checkout. Keep both files local. The default selection is pseudonymous, not anonymized.
+The directory must be new and outside a Git checkout. Keep all files local. The default selection uses pseudonymous identifiers.
 
 - `anchors.jsonl` maps a case to the original session and a preceding message or turn. Use the anchor, never the later boundary ID, to branch. Verify there is no future information in the fork.
 - `pairs.jsonl` is an unfilled score sheet. Missing costs and judgments are null. Choose identical criteria for the two arms. Use `--target-model` to plan the same current model for all cases. The CLI does not change any agent configuration.
+- `audit.json` checks the selected sessions' usage evidence. `events.jsonl` traces the checks. See the [audit guide](audit.md) for comparison scope and missing-data rules.
 
 ## Inspect a saved plan offline
 

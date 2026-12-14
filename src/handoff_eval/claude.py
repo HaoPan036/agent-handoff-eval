@@ -73,12 +73,16 @@ def _tool_kind(block: dict) -> str:
 
 
 def _trace(path: Path, before: str | None, counts: Counter):
+    return _trace_rows(path, before, counts, records(path, before, counts))
+
+
+def _trace_rows(path, before, counts, rows):
     requests, windows, pending_tools = {}, [], {}
     pending, anchors = [], []
     previous = None
     turn, prior = 0, None
     linked_skill = doc_seen = compact_seen = False
-    for row in records(path, before, counts):
+    for row in rows:
         if row.get("isSidechain"):
             counts["sidechain_rows"] += 1
             continue
@@ -199,12 +203,13 @@ def _resolve(window: _Window) -> tuple:
     return rank, candidate, a, b
 
 
-def scan(root: Path, before: str | None = None) -> tuple[dict, list[dict]]:
+def scan(root: Path, before: str | None = None, *, sources=None) -> tuple[dict, list[dict]]:
     """Return aggregate observations and separate private, local-only checkpoints."""
     counts = Counter(files=0, boundaries_before_dedup=0, files_with_both_signals=0)
     seen, compacts, pickups = {}, {}, {}
     for path in _files(root, counts):
         counts["files"] += 1
+        stamp = path.stat() if sources is not None else None
         requests, windows = _trace(path, before, counts)
         for key, request in requests.items():
             if request.tokens:
@@ -217,6 +222,8 @@ def scan(root: Path, before: str | None = None) -> tuple[dict, list[dict]]:
             observation = _resolve(window)
             if window.key not in compacts or observation[0] > compacts[window.key][0]:
                 compacts[window.key] = observation
+                if sources is not None:
+                    sources["claude", window.key] = [(path, stamp)]
 
     pre, post, metadata, candidates = [], [], [], []
     for rank, candidate, a, b in compacts.values():

@@ -89,7 +89,8 @@ def _replace(path, previous, obj):
     temp = None
     try:
         if obj is not None:
-            encoded = (json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+            encoded = obj if isinstance(obj, bytes) else (
+                json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
             name = path.with_name(".capture-" + secrets.token_hex(12))
             fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             temp = name
@@ -111,12 +112,16 @@ def _replace(path, previous, obj):
             temp.unlink(missing_ok=True)
 
 
+def _receipt(path, client, command, state):
+    key = hashlib.sha256(json.dumps([client, str(path.absolute()), command]).encode()).hexdigest()
+    return state / ("hook-" + key + ".json")
+
+
 def _change(path, client, command, state, remove):
     config, previous = _read(path)
     groups = _groups(config)
     request = _entry(command)
-    key = hashlib.sha256(json.dumps([client, str(path.absolute()), command]).encode()).hexdigest()
-    receipt = state / ("hook-" + key + ".json")
+    receipt = _receipt(path, client, command, state)
     metadata, saved = _read(receipt)
     matching = [h for group in groups for h in group["hooks"] if h.get("command") == command]
     if remove:
@@ -170,3 +175,43 @@ def configure(paths: dict[str, Path], commands: dict[str, str], state: Path, *,
     except OSError:
         raise ValueError("Cannot safely update hook files. Check directories and concurrent edits.") from None
     return result
+
+
+def _undo(path, written, previous):
+    current, stamp = _read(path)
+    if (current if stamp else None) != written:
+        raise ValueError("Settings changed during rollback. Concurrent edits were preserved.")
+    _replace(path, stamp, previous[3] if previous else None)
+
+
+@contextmanager
+def upgrading(paths, old, new, state):
+    """Move exact, receipted groups in place and keep both clients locked until commit."""
+    if not paths or paths.keys() != old.keys() or old.keys() != new.keys():
+        raise ValueError("Inconsistent capture client configuration")
+    with ExitStack() as locks, ExitStack() as rollback:
+        for directory in sorted({state} | {p.parent for p in paths.values()}):
+            locks.enter_context(_lock(directory))
+        changes = []
+        for client, path in paths.items():
+            config, previous = _read(path)
+            groups = _groups(config)
+            entry = _entry(old[client])
+            receipt = _receipt(path, client, old[client], state)
+            flags, saved = _read(receipt)
+            matches = [h for group in groups for h in group["hooks"]
+                       if h.get("command") in (old[client], new[client])]
+            if (not saved or flags.keys() != {"file", "hooks", "event"}
+                    or any(type(v) is not bool for v in flags.values())
+                    or len(matches) != 1 or entry not in groups):
+                raise ValueError("Capture hook changed or missing. Existing settings were preserved.")
+            if old[client] == new[client]:
+                continue
+            target = _receipt(path, client, new[client], state)
+            groups[groups.index(entry)] = _entry(new[client])
+            changes.extend(((target, None, flags), (path, previous, config), (receipt, saved, None)))
+        for path, previous, obj in changes:
+            _replace(path, previous, obj)
+            rollback.callback(_undo, path, obj, previous)
+        yield
+        rollback.pop_all()

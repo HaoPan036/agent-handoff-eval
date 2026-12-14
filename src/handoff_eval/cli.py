@@ -31,6 +31,11 @@ def parser():
     history = argparse.ArgumentParser(add_help=False, parents=[local])
     history.add_argument("--client", choices=("both", "claude", "codex"), default="both")
     history.add_argument("--before", help="exclude events at or after this ISO 8601 timestamp with zone")
+    audit = commands.add_parser("audit", help="check token totals for one main session")
+    audit.add_argument("--client", choices=("codex", "claude"), required=True)
+    audit.add_argument("files", type=Path, nargs="+", help="one Claude transcript or one Codex thread's segments")
+    audit.add_argument("--before", help="exclude records at or after an ISO 8601 timestamp with zone")
+    audit.add_argument("--json", action="store_true")
     scan = commands.add_parser("scan", parents=[history], help="measure historical usage locally")
     scan.add_argument("--pairs", type=_positive, default=3, help="size of the continuation-only estimate")
     plan = commands.add_parser("plan", parents=[history], help="find candidate cuts before compaction")
@@ -40,6 +45,9 @@ def parser():
     plan.add_argument("--target-model", help="model label planned for both new arms")
     plan.add_argument("--require", action="append", help="repeat to set mandatory checks in the scoring form")
     plan.add_argument("--private-dir", type=Path, help="write local fork IDs and blank score forms outside Git")
+    for command in (audit, plan):
+        command.add_argument("--tokscale", type=Path, metavar="ABSOLUTE_PATH",
+                             help="check a de-identified usage projection with a trusted offline Tokscale")
     replay = commands.add_parser("replay", parents=[local], help="verify saved turns offline without running a model")
     replay.add_argument("anchors", type=Path, help="anchors.jsonl from a plan generated with --start-only")
     replay.add_argument("--trusted-root", type=Path, help="allow verification of Git commits under this directory")
@@ -78,6 +86,12 @@ def run(args):
     if args.command == "capture":
         from .capture import run as capture_run
         return capture_run(args)
+    if args.command == "audit":
+        from .audit import session
+        files = [(p.expanduser(), p.expanduser().stat()) for p in args.files]
+        result = session(args.client, files, utc_stamp(args.before) if args.before else None,
+                         executable=args.tokscale)
+        return dict(kind="token_audit", scope="main_session", **result)
     if args.command == "trial":
         from .trial import trial
         return trial(args.fixtures, args.rubric, model=args.model, executable=args.codex,
@@ -100,10 +114,13 @@ def run(args):
     is_plan = args.command == "plan"
     result = {"kind": "candidates" if is_plan else "observational", "before_utc": cutoff}
     if is_plan:
+        if args.tokscale and not args.private_dir:
+            raise ValueError("Tokscale on a plan requires --private-dir")
         criteria = args.require if args.require is not None else ["task_passed", "scope_preserved"]
         if (any(not x.strip() for x in criteria) or len(set(criteria)) != len(criteria)
                 or (args.target_model is not None and not args.target_model.strip())):
             raise ValueError("Provide distinct nonempty checks and a nonempty model")
+    sources = {} if is_plan and args.private_dir else None
     selected = []
     available = 0
     for client, directory in _paths(args).items():
@@ -115,7 +132,7 @@ def run(args):
             result[client] = {"unavailable": True}
             continue
         available += 1
-        data, events = (codex if client == "codex" else claude).scan(directory, cutoff)
+        data, events = (codex if client == "codex" else claude).scan(directory, cutoff, sources=sources)
         if is_plan:
             selection = planning.select(events, args.limit, args.model, args.start_only)
             selected.extend(selection)
@@ -129,7 +146,9 @@ def run(args):
     if not available:
         raise ValueError("No history directories found. Use --history with a fixture root.")
     if is_plan and args.private_dir:
-        planning.export(args.private_dir, selected, args.target_model, criteria)
+        from .audit import check_plan
+        directory = planning.export(args.private_dir, selected, args.target_model, criteria)
+        result["audit"] = check_plan(directory, selected, sources, cutoff, executable=args.tokscale)
         result["private_plan_written"] = True
     return result
 
@@ -165,6 +184,15 @@ def _text(result):
             print(f"Stopped ({result['stopped']}). Review events.jsonl. Unconfirmed usage is unknown.")
         if "results" in result:
             _text(result["results"])
+        return
+    if isinstance(result, dict) and result.get("kind") == "token_audit":
+        print(f"{result['client']} main session   {result['status']}   "
+              f"recorded={_number(result['request_total'])}   counter={_number(result['counter_total'])}")
+        if "tokscale" in result:
+            print(f"  Tokscale   {result['tokscale']['status']}   total={_number(result['tokscale']['total'])}"
+                  f"   delta={_number(result['tokscale_delta'])}")
+        if result["reasons"]:
+            print("  Review   " + ", ".join(result["reasons"]))
         return
     if isinstance(result, list):
         for report in result:
@@ -212,6 +240,11 @@ def _text(result):
                 print(f"  {field}: {value}")
     if result.get("private_plan_written"):
         print("Local plan written. Keep anchors.jsonl private. Missing measurements are null.")
+        audit = result["audit"]
+        counts = "   ".join(f"{name}={count}" for name, count in sorted(audit["statuses"].items()))
+        print(f"Token audit   {counts}   see audit.json and events.jsonl")
+        if audit["sessions_with_unmetered_compaction"]:
+            print(f"  Unknown compaction cost in {audit['sessions_with_unmetered_compaction']} session(s)")
 
 
 def main(argv=None):

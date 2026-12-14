@@ -145,6 +145,8 @@ class TrialTests(unittest.TestCase):
                 self.assertIn(data["question"], resume[1])
                 self.assertNotIn("history-marker", resume[1])
         events = read_rows(self.out / "events.jsonl")
+        self.assertTrue(all(e["time"].endswith("Z") for e in events))
+        self.assertEqual(events[-1]["measured_tokens"], 108)
         self.assertEqual(events[0]["status"], "started")
         self.assertEqual(events[-1]["status"], "complete")
         self.assertEqual([e["event"] for e in events[1:-1]], ["requested", "measured"] * 8)

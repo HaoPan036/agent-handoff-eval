@@ -80,7 +80,7 @@ def _events(rows, sid, commit, cutoff, counts):
                     yield _Event(ts, "doc", turn, key, head=doc_head(out, commit))
 
 
-def _segments(root, cutoff, counts):
+def _segments(root, cutoff, counts, sources=None):
     groups = defaultdict(list)
     for base in (root / "sessions", root / "archived_sessions"):
         if root.is_symlink() or base.is_symlink():
@@ -89,6 +89,7 @@ def _segments(root, cutoff, counts):
             if path.is_symlink() or not path.is_file() or not path.name.endswith((".jsonl", ".jsonl.zst")):
                 continue
             counts["files"] += 1
+            stamp = path.stat() if sources is not None else None
             # Inspect metadata first so excluded files (especially compressed ones) close early.
             with closing(records(path, None, counts)) as rows:
                 first = next(rows, {})
@@ -111,6 +112,8 @@ def _segments(root, cutoff, counts):
                     continue
                 counts["interactive_files"] += 1
                 sid = meta["id"]
+                if sources is not None:
+                    sources.setdefault(("codex", sid), []).append((path, stamp))
                 git = meta.get("git") or first.get("git")
                 commit = git.get("commit_hash") if isinstance(git, dict) else None
                 events = list(_events(rows, sid, commit, cutoff, counts))
@@ -210,10 +213,10 @@ def _boundaries(sid, events, compact_ids, counts):
             yield i, boundary, req, window
 
 
-def scan(root: Path, before: str | None = None) -> tuple[dict, list[dict]]:
+def scan(root: Path, before: str | None = None, *, sources=None) -> tuple[dict, list[dict]]:
     """Return aggregate observations and private, in-memory replay boundaries."""
     counts = Counter()
-    groups = _segments(root, utc_stamp(before) if before else None, counts)
+    groups = _segments(root, utc_stamp(before) if before else None, counts, sources)
     charges, afters, pickups, pre_read, boundaries = [], [], [], [], []
     pairs, by_model = {1: [], 3: []}, defaultdict(list)
     projects, paired_projects, matched_models, response_ids = set(), set(), set(), set()
