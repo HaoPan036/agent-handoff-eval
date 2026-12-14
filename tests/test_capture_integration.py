@@ -198,6 +198,7 @@ class Pipeline(unittest.TestCase):
     def test_timer_is_optional_and_install_failure_rolls_back(self):
         args = parser().parse_args(["capture", "--store", str(self.store), "install", "--watch"])
         with patch.dict(os.environ, self.env), patch.object(capture.sys, "platform", "darwin"), \
+                patch.object(capture.capture_launch, "loaded", return_value=False), \
                 patch.object(capture.capture_launch, "enable", side_effect=ValueError("timer unavailable")):
             with self.assertRaisesRegex(ValueError, "timer unavailable"):
                 capture.run(args)
