@@ -25,6 +25,12 @@ jobs:
         run: |
           python -m pip install .
           handoff-eval scan --history examples/history
-          handoff-eval plan --history examples/history --start-only
+          demo="$(mktemp -d)"
+          handoff-eval plan --history examples/history --start-only --private-dir "$demo/plan"
+          handoff-eval replay "$demo/plan/anchors.jsonl" --history examples/history --json > "$demo/replay.json"
+          python -c 'import json, sys; assert json.load(sys.stdin)["summary"]["verified"] == 2' < "$demo/replay.json"
           handoff-eval score examples/pairs.jsonl
           handoff-eval grade examples/probes/rubric.jsonl examples/probes/answers.jsonl
+          handoff-eval trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
+            --model demo --output "$demo/dry-run" --max-tokens 30000
+          test ! -e "$demo/dry-run"

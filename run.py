@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run directly from a checkout, with no installation or network access."""
+"""Run directly from a checkout, without package installation."""
 import sys
 from pathlib import Path
 

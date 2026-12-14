@@ -23,11 +23,12 @@ def parser():
     root = argparse.ArgumentParser(prog="handoff-eval", description=__doc__)
     root.add_argument("--version", action="version", version=__version__)
     commands = root.add_subparsers(dest="command", required=True)
-    history = argparse.ArgumentParser(add_help=False)
+    local = argparse.ArgumentParser(add_help=False)
+    local.add_argument("--history", type=Path, help="use only ROOT/codex and ROOT/claude, never your home")
+    local.add_argument("--json", action="store_true", help="emit a machine-readable report")
+    history = argparse.ArgumentParser(add_help=False, parents=[local])
     history.add_argument("--client", choices=("both", "claude", "codex"), default="both")
     history.add_argument("--before", help="exclude events at or after this ISO 8601 timestamp with zone")
-    history.add_argument("--history", type=Path, help="use only ROOT/codex and ROOT/claude, never your home")
-    history.add_argument("--json", action="store_true", help="emit a machine-readable report")
     scan = commands.add_parser("scan", parents=[history], help="measure historical usage locally")
     scan.add_argument("--pairs", type=_positive, default=3, help="size of the continuation-only estimate")
     plan = commands.add_parser("plan", parents=[history], help="find candidate cuts before compaction")
@@ -37,6 +38,22 @@ def parser():
     plan.add_argument("--target-model", help="model label planned for both new arms")
     plan.add_argument("--require", action="append", help="repeat to set mandatory checks in the scoring form")
     plan.add_argument("--private-dir", type=Path, help="write local fork IDs and blank score forms outside Git")
+    replay = commands.add_parser("replay", parents=[local], help="verify saved turns offline without running a model")
+    replay.add_argument("anchors", type=Path, help="anchors.jsonl from a plan generated with --start-only")
+    replay.add_argument("--trusted-root", type=Path, help="allow verification of Git commits under this directory")
+    replay.add_argument("--snapshots", type=Path, metavar="NEWDIR",
+                        help="export verified tracked files outside Git, requires --trusted-root")
+    trial = commands.add_parser("trial", help="validate reviewed text probes or explicitly run them on Codex")
+    trial.add_argument("fixtures", type=Path)
+    trial.add_argument("rubric", type=Path)
+    trial.add_argument("--output", type=Path, required=True, metavar="NEWDIR")
+    trial.add_argument("--model", required=True)
+    trial.add_argument("--codex", default="codex", help="trusted Codex executable")
+    trial.add_argument("--max-tokens", type=_positive, required=True,
+                       help="stop before the next request after reaching this threshold")
+    trial.add_argument("--max-cases", type=_positive, default=1)
+    trial.add_argument("--live", action="store_true", help="send reviewed fixture text to Codex and spend tokens")
+    trial.add_argument("--json", action="store_true")
     for name, help_text in (("score", "score already graded paired outcomes"),
                             ("grade", "grade structured answers against separate hidden checks")):
         p = commands.add_parser(name, help=help_text)
@@ -56,6 +73,18 @@ def _paths(args):
 
 
 def run(args):
+    if args.command == "trial":
+        from .trial import trial
+        return trial(args.fixtures, args.rubric, model=args.model, executable=args.codex,
+                     output=args.output, max_tokens=args.max_tokens, max_cases=args.max_cases, live=args.live)
+    if args.command == "replay":
+        from .replay import inspect_plan
+        roots = _paths(args)
+        if args.history is None:
+            roots["file_history"] = roots["claude"].parent / "file-history"
+        return inspect_plan(args.anchors.expanduser(), roots,
+                            trusted_root=args.trusted_root.expanduser() if args.trusted_root else None,
+                            snapshots=args.snapshots.expanduser() if args.snapshots else None)
     if args.command == "score":
         return score(load_pairs(args.pairs))
     if args.command == "grade":
@@ -104,7 +133,34 @@ def _number(value):
     return "n/a" if value is None else f"{value:,.0f}"
 
 
+def _replay_text(result):
+    summary = result["summary"]
+    print(f"Offline replay   {summary['verified']}/{summary['cases']} verified   "
+          f"{summary['new_tokens']} new tokens")
+    for key, label in (("native_usage", "Continuation"), ("compact_usage", "Compaction")):
+        stats = summary[key]
+        print(f"  {label}   {_number(stats['total'])} tokens   "
+              f"recorded for {stats['n']}/{summary['verified']} verified cases")
+    print(f"  Git snapshots   {summary['snapshots_available']} available   "
+          f"{summary['snapshots_exported']} exported")
+    for case in result["cases"]:
+        print(f"{case['client']}   {case['case_id']}   {case['status']}   "
+              f"requests={case['native_requests']}   snapshot={case['snapshot']['status']}")
+        if case["dependencies"]:
+            print("  Dependencies   " + ", ".join(case["dependencies"]))
+        if case["warnings"]:
+            print("  Warnings   " + ", ".join(case["warnings"]))
+
+
 def _text(result):
+    if isinstance(result, dict) and result.get("kind") == "text_trial":
+        print(f"Codex text probes   {result['status']}   {result['completed_pairs']}/{result['cases']} pairs"
+              f"   {result['measured_tokens']:,} measured tokens")
+        if result.get("stopped"):
+            print(f"Stopped ({result['stopped']}). Review events.jsonl. Unconfirmed usage is unknown.")
+        if "results" in result:
+            _text(result["results"])
+        return
     if isinstance(result, list):
         for report in result:
             print(f"{report['client']} / {report['model']}   {report['pairs']} paired cases")
@@ -115,6 +171,9 @@ def _text(result):
                       f"{r['violations']} violations")
             print(f"  Only compact passed: {report['only_compact_passed']}   "
                   f"Only handoff passed: {report['only_handoff_passed']}")
+        return
+    if result.get("kind") == "replay":
+        _replay_text(result)
         return
     print("Offline observations. No model calls. No causal or accuracy claims.")
     for name in ("codex", "claude"):
@@ -158,6 +217,8 @@ def main(argv=None):
             print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             _text(result)
+        if isinstance(result, dict) and result.get("status") == "incomplete":
+            return 1
         return 0
     except ValueError as error:
         print(f"handoff-eval: {error}", file=sys.stderr)

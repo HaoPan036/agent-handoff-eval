@@ -4,7 +4,7 @@
 
 这个工具用来回答一个问题。长任务中途换会话，写交接文档和原生压缩，哪一种能以更少的 Token 正确完成任务？
 
-历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。工具只做离线分析和评分，不会启动模型、上传记录或执行旧会话中的命令。
+历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`plan`、`replay`、`score` 和 `grade` 这五条命令都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
 
 ## 先跑一遍合成样例
 
@@ -12,12 +12,16 @@
 
 ```sh
 python3 run.py scan --history examples/history
-python3 run.py plan --history examples/history --start-only
+demo=$(mktemp -d)
+python3 run.py plan --history examples/history --start-only --private-dir "$demo/plan"
+python3 run.py replay "$demo/plan/anchors.jsonl" --history examples/history --json
 python3 run.py score examples/pairs.jsonl
 python3 run.py grade examples/probes/rubric.jsonl examples/probes/answers.jsonl
 ```
 
-示例里两组各做四道题，分别通过两道。原生压缩总共用了 3,600 Token，平均每道成功的题消耗 1,800。交接组总共用了 3,300 Token，每道成功的题消耗 1,650，但违反了一次任务范围。这些是演示用的合成数据。
+`plan` 在临时目录里生成计划。`replay` 能从合成记录里核对出两个回合，其中一个发生了多次压缩，需要复核。报告里的 `new_tokens` 为 0，历史请求消耗另列。
+
+评分用的是另一组合成样例。两组各做四道题，分别通过两道。原生压缩总共用了 3,600 Token，平均每道成功的题消耗 1,800。交接组总共用了 3,300 Token，每道成功的题消耗 1,650，但违反了一次任务范围。这些是演示用的合成数据。
 
 ## 从自己的会话里挑题
 
@@ -49,6 +53,45 @@ python3 run.py plan --client codex --start-only --limit 3 \
 ```
 
 `anchors.jsonl` 保存原始会话和分叉标识，仅供本地使用。`pairs.jsonl` 是待填的评分表。未测字段为 `null`，不会按零消耗或验收成功处理。真正的零消耗才能填 0。历史模型用 `--model` 筛选，正式实验可用 `--target-model` 指定两组实际使用的同一模型标签。工具不会替你切换模型。
+
+## 离线回放一份计划
+
+用上一步生成的 `anchors.jsonl` 检查原始记录。离线回放只接受 `start_of_turn` 切点，生成计划时加 `--start-only` 即可。如果生成计划时指定了 `--history`，这里也要指向同一份历史。
+
+```sh
+python3 run.py replay "$HOME/handoff-trial-01/anchors.jsonl" --json
+```
+
+`verified` 表示能对上起点、压缩边界和下一条用户输入。离线回放不会创建会话分支或重新生成答案。先看每条记录的 `status`，再根据 `warnings` 确认原因。
+
+| 状态 | 建议 |
+| --- | --- |
+| `unverified` | 起点或后续输入无法核实，暂不采用。 |
+| `interrupted` | 当轮没有完整结束，单列中断案例。 |
+| `needs_review` | 检查追加消息、附件、重复压缩或历史缺口。 |
+| `needs_environment` | 先还原所需文件、工具和外部依赖。 |
+| `text_candidate` | 可优先考虑做文本测试，仍需核对验收条件。 |
+
+`native_usage` 统计压缩后当轮可识别的普通模型请求。`compact_usage` 单列能核实的压缩请求用量。缺失值为 `null`，不能按零消耗计。
+
+如果日志保留了 Git 提交信息，可加 `--trusted-root PATH`，将核对范围限定在可信的本地仓库目录。再加 `--snapshots NEWDIR` 可把支持的已提交文件导出到 Git 工作区以外的新目录。报告里的 `commit_found` 表示找到了提交，`available` 表示文件树也通过了检查，`exported` 表示文件已导出。快照可能包含私有代码，请留在本机。未提交改动、未跟踪文件和外部服务仍需单独还原。[快照限制](protocol.md#inspect-a-saved-plan-offline)
+
+使用本机 Claude Code 记录时，还会统计有备份文件、具名但未找到或被拒绝、没有备份名的条目。这里只查文件元数据，不能证明备份版本正确。指定 `--history` 时跳过本机备份检查。
+
+## 自动跑一对文字题
+
+从断点提取需要考察的约束，先把身份、金额、路径等改成虚构内容。按[题目](../examples/trial/fixtures.jsonl)和[验收条件](../examples/trial/rubric.jsonl)分别准备两份文件。这个命令不读取原会话，也不负责自动脱敏。
+
+```sh
+python3 run.py trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
+  --model demo --output "$HOME/new-trial" --max-cases 1 --max-tokens 30000
+```
+
+默认只校验输入。把模型名 `demo` 换成可用的模型 ID，加 `--live` 后才会将题目发往 Codex 服务并消耗 Token。输出目录必须是 Git 之外的新目录。需要 POSIX 系统、文件形式的 Codex 登录状态和兼容的客户端。可用 `--codex PATH` 指定程序。Claude Code 目前支持离线核验。
+
+两组先读完全相同的前文。一组执行原生压缩，另一组让模型写一段 Markdown 交接，用新会话读这段交接。准备结束后再给相同的新问题，答案留在本地做严格匹配。这里测的是文字接续，交接组不调用完整的 handoff 技能。每题交替先跑哪一组。
+
+`--max-tokens` 在两次请求之间检查，最后一次可能超出阈值。缺少用量、超时或协议不符会停止试验。用 `events.jsonl` 逐笔对账，`pairs.jsonl` 查看每题的判分，`report.json` 查看整批结果。只有完整批次才出汇总评分。输出不保存模型原文，单凭文字未匹配无法区分措辞差异和事实错误。[完整协议](protocol.md#run-a-text-trial)
 
 ## 设计一次公平的比较
 

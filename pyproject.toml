@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-handoff-eval"
-version = "0.1.0"
-description = "Offline analysis of agent context recovery and paired task evaluation"
+version = "0.2.0"
+description = "Agent context recovery, local replay checks and paired text trials"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"

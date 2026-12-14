@@ -15,6 +15,8 @@ results/
 .local/
 !.gitignore
 !examples/pairs.jsonl
+!examples/trial/fixtures.jsonl
+!examples/trial/rubric.jsonl
 !examples/history/codex/sessions/2026/01/01/rollout-demo.jsonl
 !examples/history/claude/demo/00000000-0000-4000-8000-00000000000[12].jsonl
 !examples/probes/answers.jsonl

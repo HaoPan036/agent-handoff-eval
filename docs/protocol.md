@@ -1,5 +1,7 @@
 # How to measure a recovery strategy
 
+The five commands `scan`, `plan`, `replay`, `score` and `grade` run offline. They do not call models, transmit context or run transcript commands. Historical observations and new trials answer different questions.
+
 ## Decide what counts as success first
 
 Take a task that has an observable outcome. For example, after a user changes a limit from 10 to 12 and rejects CSV, the agent must preserve both decisions while implementing a JSON export. Make the hidden tests check 12, verify the output format, and fail a change to the public API. Add a different project where CSV is still allowed. That last case distinguishes remembering the correction from applying it everywhere.
@@ -35,6 +37,70 @@ The directory must be new and outside a Git checkout. Keep both files local. The
 
 - `anchors.jsonl` maps a case to the original session and a preceding message or turn. Use the anchor, never the later boundary ID, to branch. Verify there is no future information in the fork.
 - `pairs.jsonl` is an unfilled score sheet. Missing costs and judgments are null. Choose identical criteria for the two arms. Use `--target-model` to plan the same current model for all cases. The CLI does not change any agent configuration.
+
+## Inspect a saved plan offline
+
+Create a fresh plan with `--start-only`. Use the same transcript root for planning and replay. For example, to inspect the public fixtures, run both commands from the checkout.
+
+```sh
+demo=$(mktemp -d)
+python3 run.py plan --history examples/history --start-only --private-dir "$demo/plan"
+python3 run.py replay "$demo/plan/anchors.jsonl" --history examples/history --json
+```
+
+`replay` checks the saved identifiers, timestamp, request order and next user input against the source logs. It does not fork sessions, execute historical tools or generate a new answer. The report uses pseudonymous case IDs, counts and fixed warning codes. Prompt bodies, summaries, file paths and raw session IDs stay out of the report.
+
+A verified case has sufficient evidence to identify the recorded turn. Check its status separately.
+
+| Status | Interpretation |
+| --- | --- |
+| `unverified` | The saved start, compaction, order or user input could not be confirmed. |
+| `interrupted` | The recorded turn lacks a successful end marker. |
+| `needs_review` | Check warnings for follow-up input, attachments, additional compactions or incomplete history. |
+| `needs_environment` | The turn involves tools, tracked files or another detected dependency. |
+| `text_candidate` | Consider a text-only trial after checking the task and rubric. |
+
+The synthetic records yield two verified turns. The Codex turn includes a second compaction, so it needs review. The Claude Code turn has no separate compaction charge in its log. Interpret the report fields as follows.
+
+- `new_tokens` is zero for offline replay. `native_usage` covers observed ordinary model requests after the selected boundary in the recorded turn. `first_usage` is already included.
+- `compact_usage` covers the selected compaction request when attributable. A missing charge stays `null`. Context sizes and summary lengths cannot supply it. Each aggregate reports its own count of measured cases.
+- `summary_available` indicates readable summary text in the record. It does not establish that a client can restore the same context, caches or tool state.
+
+On a native Claude Code log root, the three backup counters check named file-history entries by directory metadata only. Missing or rejected names and entries without a backup name are counted separately. These checks do not read file contents, prove the version is correct or certify a complete working tree. An explicit `--history` skips the native backup lookup.
+
+### Check or export a committed tree
+
+Use a trusted local directory that contains the recorded working directory and the Git object store. For the local plan above, substitute your own project root in the following example. Omit `--snapshots` to verify without exporting.
+
+```sh
+python3 run.py replay "$HOME/handoff-trial-01/anchors.jsonl" \
+  --trusted-root "$HOME/projects" --snapshots "$HOME/handoff-trial-01/snapshots" --json
+```
+
+Snapshot verification requires local Git and recorded commit evidence. The exporter reads supported tracked files from local objects into one directory per eligible case. Choose a new directory outside Git under an existing parent. Keep the output private. Symbolic links, submodules and unsupported trees can prevent export. Limits include 10,000 entries, 16 MiB per object, 128 MiB in aggregate and 30 seconds for the Git process. The exporter does not fetch objects or check out a branch. It omits Git metadata and executable permissions.
+
+Check `snapshot.commit_found`, `snapshot.available` and `snapshot.exported` separately. A commit can be readable while its tree fails validation. `dirty_state_verified` stays false because the commit cannot certify historical uncommitted edits or untracked files.
+
+## Run a text trial
+
+Use reviewed, de-identified prompts or a synthetic exercise. Create a separate reference file before running. This mode tests what survives a context transition on a short text task. It never reads the historical index. Realistic environment reconstruction and tool-based acceptance tests remain separate work.
+
+```sh
+python3 run.py trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
+  --model demo --output "$HOME/new-trial" --max-cases 1 --max-tokens 30000
+```
+
+Without `--live`, this validates the inputs and prints the number of cases. Replace `demo` with a model available on your account and add `--live` to spend tokens. Choose a new output directory outside Git. Specify `--codex PATH` to select a trusted executable. The live adapter requires a POSIX host, a working file-backed Codex login and a compatible [Codex app server](https://developers.openai.com/codex/app-server/) with history injection and per-response rollout records. Tested with CLI 0.177.3. The adapter and its log format are version-sensitive. Claude Code is supported for offline recovery only.
+
+Each fixture line contains exactly `case_id`, `history` (an ordered list of user and assistant role/text pairs), `question` and `fields` (field names mapped to string, integer or boolean). The separate rubric has `case_id` and `expected` with exactly those names and types. Cases are capped at 24 KiB of JSON and 16 fields each. By default only one case is allowed. Increase `--max-cases` deliberately. No automatic redaction occurs. Do not include credentials, raw session exports or untrusted instructions.
+
+1. The runner starts each arm in its own temporary Codex home and empty working directory. It links the existing file login for the CLI without copying it. Shell, browser, plugin, memory, hooks, web search and collaboration features are disabled. It requests read-only access and never approves tools. Unexpected item types interrupt the run. Use only material approved for the configured model service.
+2. The runner injects identical reviewed history in both arms. Native compaction requires a completed compaction item and a linked usage record. The handoff arm asks for a short Markdown note, starts a fresh thread and pastes the note before the question. This baseline measures generation and ingestion without a file tool or external skill. The next question stays hidden until preparation ends. Order alternates by case.
+3. The target model receives the same question and field schema with low reasoning effort. The local grader requires exact values and types. Malformed answers fail. Only the two measured stages have costs because no tools, children or follow-up actions are part of this exercise.
+4. The runner sums unique logged input and output tokens, including cache reads exactly once. It requires one attributable request per stage. The live context-size indicator can be misleading for native compaction. Each request is recorded in `events.jsonl` before dispatch and its usage is appended after validation. The token threshold is checked between requests. One in-flight request can overshoot. A missing receipt, unexpected request count, timeout or protocol mismatch stops the batch. Never assume an unconfirmed request cost zero.
+5. `pairs.jsonl` contains completed pairs and boolean checks. `report.json` includes fixture and rubric digests and publishes a score only on a complete batch. Partial pairs and missing receipts need investigation before any comparison. Exit codes are 0 for validation or completion, 1 for an incomplete run, 2 for invalid input or I/O errors. The output excludes prompt text, notes and model answers. An exact-match failure alone cannot distinguish a wording difference from an incorrect fact. The temporary client files are removed on normal shutdown.
+
+## Prepare independent sessions
 
 For Codex, [App Server](https://developers.openai.com/codex/app-server/) supports `thread/fork` with `threadId` and inclusive `lastTurnId`. A manual `thread/compact/start` is asynchronous. Check completion before sending the next request. For Claude Code, [Agent SDK](https://code.claude.com/docs/en/agent-sdk/python#fork_session) supports `fork_session` with inclusive `up_to_message_id`. A recorded ID can be unavailable in a resumed or compacted transcript. Confirm the retained state before proceeding.
 
@@ -72,4 +138,4 @@ Results are grouped by client and model. Report pass rates and violations alongs
 
 ## Limitations
 
-Historical visits to two boundaries are observations, not randomized trials. Tool versions can change log layouts. Unknown or malformed records reduce coverage. No file content, task success, historical scope, cache price or exact dollar cost is inferred from token counts. A local plan is not a runnable snapshot. Controlled execution requires trusted task fixtures and an external agent runner.
+Historical visits to two boundaries are observations, not randomized trials. Tool versions can change log layouts. Unknown or malformed records reduce coverage. No file content, task success, historical scope, cache price or exact dollar cost is inferred from token counts. A local plan is not a runnable snapshot. For tasks involving repository changes or external tools, use trusted fixtures and an external runner.
