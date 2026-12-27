@@ -9,7 +9,7 @@ import sys
 
 from . import __version__, planning
 from .common import utc_stamp
-from .scoring import load_pairs, score
+from .scoring import ARMS, load_pairs, scenario_of, score
 
 
 def _positive(value):
@@ -196,14 +196,18 @@ def _text(result):
         return
     if isinstance(result, list):
         for report in result:
-            print(f"{report['client']} / {report['model']}   {report['pairs']} paired cases")
-            for arm in ("compact", "handoff"):
+            arms = ARMS[scenario_of(report)]
+            prefix = f"{report['scenario']} / {report['evidence']}   " if "scenario" in report else ""
+            print(f"{prefix}{report['client']} / {report['model']}   {report['pairs']} paired cases")
+            wins = []
+            for arm in arms:
                 r = report[arm]
                 print(f"  {arm:<8}  {r['passed']}/{report['pairs']} passed   "
                       f"{r['total_tokens']:,} tokens   {_number(r['tokens_per_pass'])} tokens/pass   "
                       f"{r['violations']} violations")
-            print(f"  Only compact passed: {report['only_compact_passed']}   "
-                  f"Only handoff passed: {report['only_handoff_passed']}")
+                count = report[f"only_{arm}_passed"]
+                wins.append(f"Only {arm} passed: {count}")
+            print("  " + "   ".join(wins))
         return
     if result.get("kind") == "replay":
         _replay_text(result)

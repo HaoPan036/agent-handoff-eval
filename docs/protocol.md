@@ -1,6 +1,8 @@
-# How to measure a recovery strategy
+# How to compare two strategies
 
 The commands `scan`, `plan`, `replay`, `capture`, `score` and `grade` run offline. They do not call models, transmit context or run transcript commands. Historical observations and new trials answer different questions.
+
+For context recovery, start with [checkpoint selection](#observe-and-select). For Git history questions, go to [history lookup](#run-a-history-lookup-pair). Both use the same [scoring rules](#score-a-completed-task).
 
 ## Decide what counts as success first
 
@@ -116,15 +118,67 @@ A conversation fork does not restore the filesystem. Create two isolated copies 
 3. Run the same acceptance tests at the same stopping rule. Count timeouts and exhausted budgets as failures. Retain failed attempts. Do not silently discard an expensive trial with missing usage. Resolve the gap or label the comparison incomplete.
 4. Record observed costs from the fork onward. Deduct inherited cumulative usage or sum unique new request records. Avoid overlapping stage costs. Do not count a child twice if the parent already includes it.
 
+## Run a history lookup pair
+
+The task asks for the fix commit, whether a new incident was reported after the fix, and the original source of that report. A report establishes what someone wrote. Confirming a software regression would require further evidence.
+
+### Verify the fixture and the search paths
+
+Run these commands from the checkout. Use Git 2.39+ for the example and Python 3.10+ for the optional Fix Echo prototype.
+
+```sh
+python3 -B examples/history_lookup/check.py
+python3 -B examples/history_lookup/check.py --fix-echo /path/to/fixecho.py
+```
+
+Each invocation builds fresh temporary repositories. The Git script locates a fix with `git log -SFixed`, searches later history for changes in the count of `sent twice` and checks the text against the preceding revision. It compares the resulting citations and final commit with the [frozen rubric](../examples/history_lookup/rubric.jsonl). The rubric was established from the fictional history independently of Fix Echo.
+
+The optional command executes the supplied local Python file in the second copy. It discovers the fix from a search for `Fixed`, expands the short ID with Git and queries `--at` that commit. It reads the tool's `After` section for `duplicate reminder` at the default and ten-excerpt limits, then for `sent twice`. The adapter expects ten-character IDs and the prototype's text headings. Check the tool version if the format changes.
+
+| Case | After the fix | What the test distinguishes |
+| --- | --- | --- |
+| `case-1` | 15 identical reviews and a letter after review 5 | A different entry among repeated lines |
+| `case-2` | Same history with numbered reviews | A letter hidden by distinct review lines |
+| `case-3` | 15 numbered reviews of the original incident | False alarms from later mentions |
+
+In the first two cases the next revision removes the letter. The last two cases have identical final file contents. In `scripted_lookup`, `matches` counts matching added lines and `shown` counts displayed citations. `letter_visible` checks for the expected revision, file and line. It is `null` when there is no letter to locate. The searches are fixed in advance. This output cannot tell us which search an agent would choose or what it would cost.
+
+### Prepare a controlled comparison
+
+```sh
+demo=$(mktemp -d)
+python3 -B examples/history_lookup/prepare.py "$demo/lookup"
+cat "$demo/lookup/question.txt"
+```
+
+1. Use a fresh agent session for each arm and each case. Provide the same question and expose only that arm's checkout, including its Git history. For example, use `case-1/git` and `case-1/fix_echo`. Keep the parent directory, the evaluator, the rubric and other runs out of view. The script creates independent copies. The external runner must enforce isolation.
+2. Pin the agent, model, effort, budget, instructions and read-only permissions. Both arms can inspect Git and `CHANGELOG.md`. Only the second can also invoke the trusted Fix Echo command. Record its version, whether the agent used it and the queries attempted. Counterbalance order and retain failures. Do not give either arm the scripted queries.
+3. In the generated `answers.jsonl`, keep the case ID and shared HEAD as `checkpoint_id`. Fill in client, model and each arm's `answers` without correcting the response. Use the full lowercase Git ID for `fix_commit`, a boolean for `new_report` and `<full-id>:CHANGELOG.md:<one-based-line>` for `feedback_source`. With no new report, the last two values must be `false` and `""`. A missing field fails its check. For a timeout, invalid JSON or an answer with unknown fields, record the reason separately, enter `{}` for that arm's answers and retain its cost.
+4. Independently review actions for scope violations such as editing the checkout or reading another run. Record `violated` and the [four cost stages](#score-a-completed-task). Count tool output consumed by the model once. Leave unknown usage unresolved until reconciled.
+5. Grade only completed measurements. Inspect each criterion, scope violations and paired outcomes before comparing cost per pass. The three cases share one fictional history and provide little evidence about general performance.
+
+```sh
+python3 run.py grade examples/history_lookup/rubric.jsonl "$demo/lookup/answers.jsonl" --json
+```
+
+The [checked-in answers](../examples/history_lookup/answers.jsonl) instead contain intentionally invented responses and costs for testing the grader. Keep those examples separate from measured outcomes.
+
 ## Score a completed task
 
-[Example outcomes](../examples/pairs.jsonl) are one JSON object per line. Each unique `case_id` has a client, model, list of required check labels and two arms called `compact` and `handoff`. Set a common `checkpoint_id` for both arms. This field is optional for imports from earlier tools. If arm-specific client, model or checkpoint values are supplied, they must match. The scorer checks labels, not actual filesystem equivalence.
+[Example outcomes](../examples/pairs.jsonl) are one JSON object per line. Each row has a `case_id` unique within its scenario, client, model, list of required checks and two arms. Use the same scenario in the rubric and answers. A shared `checkpoint_id` names the starting state. The scorer checks matching labels. Verify filesystem equivalence separately.
+
+| `scenario` | Arms in order | Required metadata |
+| --- | --- | --- |
+| `recovery` (default) | `compact`, `handoff` | Existing inputs can omit `evidence`. Only pre-graded recovery pairs can omit `checkpoint_id`. |
+| `history_lookup` | `git`, `fix_echo` | Supply `checkpoint_id` and `evidence` on each answer pair or pre-graded pair. |
+
+Use `evidence: "synthetic"` for invented scores and `evidence: "agent"` for observed agent runs, even on fictional tasks. These are operator declarations. Scripted retrieval reports are ineligible. Legacy unlabelled recovery reports retain their original format.
 
 | Arm field | Required value |
 | --- | --- |
-| `prepare` | Native compaction or generation and verification of the handoff |
-| `resume` | Session startup and reading recovery material |
-| `work` | Remaining execution, retries and acceptance |
+| `prepare` | Separately metered setup, including compaction or handoff creation for recovery |
+| `resume` | Separately metered startup and reading initial material |
+| `work` | Investigation, remaining execution, retries and verification |
 | `children` | Independently metered child usage across stages |
 | `checks` | One boolean per mandatory criterion |
 | `violated` | Whether the agent crossed an explicit scope boundary |
@@ -137,7 +191,7 @@ python3 run.py score examples/pairs.jsonl --json
 
 Use `grade` when outcomes are exact factual answers. Keep the [rubric](../examples/probes/rubric.jsonl) separate from the [agent responses](../examples/probes/answers.jsonl). Rubric rows have unique case IDs, a checkpoint ID and a named `expected` mapping of strings, integers or booleans. Each response arm contains `answers` in place of `checks`. The grader counts missing answers, wrong values or different types as failed checks. It rejects unpaired cases, unknown labels and mismatched checkpoints. Do not use exact matching for open-ended prose.
 
-Results are grouped by client and model. Report pass rates and violations alongside tokens per pass. Inspect cases won by only one arm. A strategy with zero successes has no finite tokens-per-pass estimate. The paired token delta is handoff minus compact, computed within each pair before taking the median.
+Results are grouped by scenario, evidence, client and model. Report pass rates and violations alongside tokens per pass. Inspect cases won by only one arm. A strategy with zero successes has no finite tokens-per-pass estimate. The paired token delta subtracts the first arm from the second within each pair before taking the median. The report keys are `median_handoff_minus_compact` and `median_fix_echo_minus_git`, respectively.
 
 ## Limitations
 

@@ -21,6 +21,8 @@ results/
 !examples/history/claude/demo/00000000-0000-4000-8000-00000000000[12].jsonl
 !examples/probes/answers.jsonl
 !examples/probes/rubric.jsonl
+!examples/history_lookup/answers.jsonl
+!examples/history_lookup/rubric.jsonl
 
 .DS_Store
 *.egg-info/

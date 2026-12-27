@@ -21,7 +21,51 @@ def pair(case_id="a", client="cli", model="model"):
     }
 
 
+def lookup_pair(case_id="a"):
+    row = dict(pair(case_id), scenario="history_lookup", checkpoint_id="tip", evidence="synthetic")
+    row["git"] = row.pop("compact")
+    row["fix_echo"] = row.pop("handoff")
+    return row
+
+
 class ScoringTests(unittest.TestCase):
+    def test_same_case_in_two_scenarios_has_independent_costs_and_outcomes(self):
+        recovery = pair()
+        lookup = lookup_pair()
+        lookup["git"].update(work=20, violated=True)
+        old, new = score([recovery, lookup])
+        self.assertEqual([old], score([recovery]))
+        self.assertNotIn("scenario", old)
+        self.assertEqual(new["scenario"], "history_lookup")
+        self.assertEqual(new["evidence"], "synthetic")
+        self.assertEqual(new["only_fix_echo_passed"], 1)
+        self.assertEqual(new["only_git_passed"], 0)
+        self.assertEqual(new["median_fix_echo_minus_git"], -13)
+        self.assertEqual(new["git"]["violations"], 1)
+        self.assertIsNone(new["git"]["tokens_per_pass"])
+        self.assertEqual(new["fix_echo"]["tokens_per_pass"], 10)
+
+    def test_rejects_ambiguous_and_unpaired_lookup_results(self):
+        for row in (dict(pair(), scenario="unknown"), dict(pair(), git={}),
+                    dict(lookup_pair(), compact={}), dict(lookup_pair(), evidence="script"),
+                    dict(lookup_pair(), evidence=[]), dict(lookup_pair(), fix_echo=None)):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                score([row])
+        for key in ("checkpoint_id", "evidence", "scenario"):
+            row = lookup_pair()
+            del row[key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                score([row])
+        for field in ("scenario", "evidence", "model", "client", "checkpoint_id"):
+            row = lookup_pair()
+            row["fix_echo"][field] = "other"
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                score([row])
+        with self.assertRaises(ValueError):
+            score([lookup_pair(), lookup_pair()])
+        results = score([lookup_pair(), dict(lookup_pair("b"), evidence="agent")])
+        self.assertEqual([r["evidence"] for r in results], ["synthetic", "agent"])
+
     def test_example_includes_all_outcomes_and_failed_costs(self):
         path = Path(__file__).resolve().parents[1] / "examples" / "pairs.jsonl"
         report, = score(load_pairs(path))
@@ -52,6 +96,15 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(report["handoff"]["accuracy"], 0)
         self.assertIsNone(report["handoff"]["tokens_per_pass"])
         self.assertEqual(report["handoff"]["criteria"]["tests"]["passed"], 1)
+
+    def test_explicit_evidence_is_never_silently_pooled_with_legacy_pairs(self):
+        rows = [pair(), dict(pair("b"), evidence="synthetic"), dict(pair("c"), evidence="agent")]
+        legacy, example, measured = score(rows)
+        self.assertEqual([legacy], score([pair()]))
+        self.assertEqual((example["scenario"], example["evidence"]), ("recovery", "synthetic"))
+        self.assertEqual(measured["evidence"], "agent")
+        with self.assertRaises(ValueError):
+            score([dict(pair(), evidence="script")])
 
     def test_groups_by_both_labels_in_encounter_order(self):
         rows = [pair(), pair("b", client="other"), pair("c", model="other"), pair("d")]

@@ -28,3 +28,21 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests -p 'test_tokscale.py' -v
 ```
 
 The next evidence needed for a report is a set of verified, independently graded pairs. Record exclusions alongside results and separate client and model versions. Repeated reads and user corrections can guide case review. They do not establish task failure.
+
+## 2026-12-27 · Compare history lookup from the same Git commit
+
+We borrowed the separation of [tasks, solvers and scorers](https://inspect.aisi.org.uk/tasks.html) from [Inspect AI](https://github.com/UKGovernmentBEIS/inspect_ai). The project is actively maintained, with [v0.3.298 released on December 16](https://github.com/UKGovernmentBEIS/inspect_ai/releases/tag/0.3.298). Its [MIT-licensed package](https://github.com/UKGovernmentBEIS/inspect_ai/blob/main/pyproject.toml) requires Python 3.11+ and additional dependencies. A two-entry mapping in the existing scorer lets this project retain Python 3.9 support. The [example scripts](../examples/history_lookup/) own the synthetic history and tool-specific output parsing. Capture, replay and live text trials remain recovery-specific.
+
+The [history lookup protocol](protocol.md#run-a-history-lookup-pair) separates three kinds of evidence.
+
+- **Synthetic scores.** Invented responses exercise a stale fix, a missed letter, a false alarm and a correct answer with a scope violation. Each arm passes one of three cases. All token values in that example were chosen by hand.
+- **Scripted retrieval.** Git found the correct fix in all three histories. In the first two it located the later letter at line 9 of the revision that added it. The local Fix Echo prototype located the same fix independently. We checked which citations it displayed after that fix.
+- **Agent comparison.** No agent ran these tasks. The next useful observation is whether an independently prompted agent narrows its search when the numbered reviews obscure the letter. Record each arm's actions, scope, correctness and measured costs before drawing any efficiency conclusion.
+
+| Later records | Matches for `duplicate reminder` | Letter in first two excerpts | Letter at limit ten | Matches for `sent twice` |
+| --- | ---: | --- | --- | ---: |
+| Identical reviews and a letter | 16 | Yes | Yes | 1 |
+| Numbered reviews and a letter | 16 | No | No | 1 |
+| Numbered reviews alone | 15 | No letter exists | No letter exists | 0 |
+
+The two numbered histories end with identical file contents. Expanding the excerpt limit still missed the letter. A more specific search revealed it. In the control, all 15 later mentions describe the original incident. The check reports visibility only. The [answer key](../examples/history_lookup/rubric.jsonl) stays outside both working copies.

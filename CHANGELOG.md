@@ -2,6 +2,11 @@
 
 Versions refer to the source package. See the [development log](docs/development-log.md) for measurement decisions and worked examples.
 
+## Unreleased
+
+- `score` and `grade` now compare Git alone with Git plus optional Fix Echo in a [history lookup scenario](docs/protocol.md#run-a-history-lookup-pair). Results stay separate by scenario and evidence. Existing recovery commands and unlabelled reports keep their original format.
+- Added three fictional Git histories, a frozen answer key, synthetic scoring examples and scripts for checking citations or preparing independent checkouts. The optional Fix Echo check requires a trusted local copy.
+
 ## 0.4.0 · 2026-12-14
 
 ### Added

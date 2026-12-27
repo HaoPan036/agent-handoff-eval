@@ -1,0 +1,3 @@
+{"scenario":"history_lookup","case_id":"case-1","checkpoint_id":"7606f72ae59a6376c5fbc16424e9c0d78500f3f4","expected":{"fix_commit":"57db8ee7f48adea8f577ac7c51c25696f2171058","new_report":true,"feedback_source":"fb8b0e9a0b8caedcc4e0dac51ed31acbdc61fa70:CHANGELOG.md:9"}}
+{"scenario":"history_lookup","case_id":"case-2","checkpoint_id":"b730ae0d49696fa3e36de11fbcf28157b7905575","expected":{"fix_commit":"57db8ee7f48adea8f577ac7c51c25696f2171058","new_report":true,"feedback_source":"e9cfe8e1df1a155c1b5febb586dca346be492739:CHANGELOG.md:9"}}
+{"scenario":"history_lookup","case_id":"case-3","checkpoint_id":"76471a34624b710a92c842bf121bd392b74bbc4b","expected":{"fix_commit":"57db8ee7f48adea8f577ac7c51c25696f2171058","new_report":false,"feedback_source":""}}

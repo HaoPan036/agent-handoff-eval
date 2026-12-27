@@ -1,4 +1,4 @@
-"""Score paired compact and handoff outcomes without reading transcripts."""
+"""Score paired strategies without reading transcripts or running tools."""
 
 import json
 from collections import Counter, defaultdict
@@ -8,6 +8,20 @@ from statistics import median
 
 
 _STAGES = ("prepare", "resume", "work", "children")
+DEFAULT_SCENARIO = "recovery"
+ARMS = {
+    DEFAULT_SCENARIO: ("compact", "handoff"),
+    "history_lookup": ("git", "fix_echo"),
+}
+_ALL_ARMS = {arm for names in ARMS.values() for arm in names}
+
+
+def scenario_of(row: dict) -> str:
+    """Untagged pairs and reports use the original recovery contract."""
+    scenario = row.get("scenario", DEFAULT_SCENARIO)
+    if not isinstance(scenario, str) or scenario not in ARMS:
+        raise ValueError("Unknown scenario")
+    return scenario
 
 
 def _unique_object(items: list[tuple[str, object]]) -> dict:
@@ -60,9 +74,11 @@ def _validated(rows: Iterable[dict]) -> Iterator[dict]:
         for key in ("case_id", "client", "model"):
             if not _label(row.get(key)):
                 raise ValueError(f"Row {index} needs a nonempty {key}")
-        if row["case_id"] in seen:
+        scenario = scenario_of(row)
+        identity = scenario, row["case_id"]
+        if identity in seen:
             raise ValueError(f"Row {index} repeats case_id")
-        seen.add(row["case_id"])
+        seen.add(identity)
 
         goals = row.get("required")
         if not isinstance(goals, list) or not goals or not all(map(_label, goals)):
@@ -71,18 +87,28 @@ def _validated(rows: Iterable[dict]) -> Iterator[dict]:
         if len(required) != len(goals):
             raise ValueError(f"Row {index} repeats a criterion")
 
-        if "checkpoint_id" in row and not _label(row["checkpoint_id"]):
+        if ("checkpoint_id" in row or scenario != DEFAULT_SCENARIO) and not _label(row.get("checkpoint_id")):
             raise ValueError(f"Row {index} needs a nonempty checkpoint_id")
-        for name in ("compact", "handoff"):
+        if "evidence" in row or scenario != DEFAULT_SCENARIO:
+            if row.get("evidence") not in ("synthetic", "agent"):
+                raise ValueError(f"Row {index} needs synthetic or agent evidence")
+        if _ALL_ARMS.intersection(row).difference(ARMS[scenario]):
+            raise ValueError(f"Row {index} mixes scenario arms")
+        left, right = ARMS[scenario]
+        for name in (left, right):
             run = row.get(name)
             where = f"Row {index} {name}"
             _validate_run(run, required, where)
+            if run.get("scenario", scenario) != scenario:
+                raise ValueError(f"{where} has a mismatched scenario")
+            if "evidence" in run and run["evidence"] != row.get("evidence"):
+                raise ValueError(f"{where} has mismatched evidence")
             for key in ("client", "model", "checkpoint_id"):
                 if key in run and (not _label(run[key]) or (key in row and run[key] != row[key])):
                     raise ValueError(f"{where} has a mismatched {key}")
 
         if ("checkpoint_id" not in row
-                and row["compact"].get("checkpoint_id") != row["handoff"].get("checkpoint_id")):
+                and row[left].get("checkpoint_id") != row[right].get("checkpoint_id")):
             raise ValueError(f"Row {index} needs matching checkpoint_id values on both runs")
         yield row
     if not seen:
@@ -123,28 +149,32 @@ def _summary(runs: list[dict]) -> dict:
 
 
 def score(rows: Iterable[dict]) -> list[dict]:
-    """Group pairs by client and model. Failed attempts count toward all costs."""
+    """Keep scenarios and evidence separate. Failed attempts count toward all costs."""
     groups = defaultdict(list)
     for row in _validated(rows):
-        groups[row["client"], row["model"]].append(row)
+        groups[scenario_of(row), row.get("evidence"), row["client"], row["model"]].append(row)
 
     reports = []
-    for (client, model), cases in groups.items():
-        outcomes = Counter((_passed(p["compact"]), _passed(p["handoff"])) for p in cases)
+    for (scenario, evidence, client, model), cases in groups.items():
+        left, right = ARMS[scenario]
+        outcomes = Counter((_passed(p[left]), _passed(p[right])) for p in cases)
         deltas = (
-            sum(p["handoff"][key] - p["compact"][key] for key in _STAGES)
+            sum(p[right][key] - p[left][key] for key in _STAGES)
             for p in cases
         )
+        # Preserve the exact JSON shape consumed by existing recovery reports.
+        labels = {} if evidence is None else {"scenario": scenario, "evidence": evidence}
         reports.append({
+            **labels,
             "client": client,
             "model": model,
             "pairs": len(cases),
-            "compact": _summary([p["compact"] for p in cases]),
-            "handoff": _summary([p["handoff"] for p in cases]),
-            "only_compact_passed": outcomes[True, False],
-            "only_handoff_passed": outcomes[False, True],
+            left: _summary([p[left] for p in cases]),
+            right: _summary([p[right] for p in cases]),
+            f"only_{left}_passed": outcomes[True, False],
+            f"only_{right}_passed": outcomes[False, True],
             "both_passed": outcomes[True, True],
             "both_failed": outcomes[False, False],
-            "median_handoff_minus_compact": median(deltas),
+            f"median_{right}_minus_{left}": median(deltas),
         })
     return reports

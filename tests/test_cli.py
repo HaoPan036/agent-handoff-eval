@@ -97,6 +97,27 @@ class Commands(unittest.TestCase):
         truncated.write_text(ANSWERS.read_text().splitlines()[0])
         self.call("grade", RUBRIC, truncated, rc=2)
 
+    def test_grade_matches_case_and_checkpoint_within_each_scenario(self):
+        rubric, answers = self.temp / "key", self.temp / "answers"
+        # Use the same case and checkpoint IDs as a recovery probe.
+        ref = dict(json.loads(RUBRIC.read_text().splitlines()[0]), scenario="history_lookup",
+                   expected={"new_report": False, "feedback_source": ""})
+        row = json.loads(ANSWERS.read_text().splitlines()[0])
+        row.update(scenario="history_lookup", evidence="synthetic",
+                   git=row.pop("compact"), fix_echo=row.pop("handoff"))
+        row["git"]["answers"] = {"new_report": True, "feedback_source": "weekly"}
+        row["fix_echo"]["answers"] = {"new_report": False, "feedback_source": ""}
+        rubric.write_text(RUBRIC.read_text() + "\n" + json.dumps(ref))
+        answers.write_text(json.dumps(row) + "\n" + ANSWERS.read_text())
+        lookup, recovery = self.call("grade", rubric, answers)
+        self.assertEqual(lookup["only_fix_echo_passed"], 1)
+        self.assertEqual(lookup["git"]["criteria"]["new_report"]["passed"], 0)
+        self.assertEqual(recovery["pairs"], 2)
+        self.assertNotIn("weekly", json.dumps(lookup))
+        rubric.write_text(json.dumps({k: v for k, v in ref.items() if k != "scenario"}))
+        answers.write_text(json.dumps(row))
+        self.call("grade", rubric, answers, rc=2)
+
     def test_integer_zero_does_not_equal_false_and_missing_fails(self):
         path = self.temp / "in"
         rows = [json.loads(line) for line in ANSWERS.read_text().splitlines()]
@@ -112,6 +133,19 @@ class Commands(unittest.TestCase):
         path = self.temp / "private"
         path.write_text('{"sensitive text":')
         self.assertNotIn("sensitive", self.call("score", path, rc=2))
+
+    def test_score_text_labels_scenario_evidence_and_strategies(self):
+        path = self.temp / "lookup"
+        arm = dict(prepare=0, resume=0, work=50, children=0, violated=False, checks={"found": True})
+        path.write_text(json.dumps(dict(scenario="history_lookup", evidence="synthetic",
+                                        client="cli", model="demo", case_id="c", checkpoint_id="tip",
+                                        required=["found"], git=arm, fix_echo=dict(arm, violated=True))))
+        result = subprocess.run([sys.executable, "-B", str(ROOT / "run.py"), "score", path],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("history_lookup / synthetic", result.stdout)
+        self.assertIn("Only git passed: 1   Only fix_echo passed: 0", result.stdout)
+        self.assertNotIn("handoff", result.stdout)
 
     def test_timestamp_and_usage(self):
         self.assertEqual(utc_stamp("2026-01-02T01:00:00.5+08:00"), "2026-01-01T17:00:00.500000Z")

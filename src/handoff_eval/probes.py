@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .scoring import read_rows, score
+from .scoring import ARMS, read_rows, scenario_of, score
 
 
 def _id(row):
@@ -12,7 +12,7 @@ def _id(row):
     for field in ("case_id", "checkpoint_id"):
         if not isinstance(row.get(field), str) or not row[field].strip():
             raise ValueError("Probes require case_id and checkpoint_id")
-    return row["case_id"]
+    return scenario_of(row), row["case_id"]
 
 
 def grade(rubric: Path, answers: Path) -> list[dict]:
@@ -29,12 +29,13 @@ def grade(rubric: Path, answers: Path) -> list[dict]:
 
     graded = []
     for row in read_rows(answers):
-        ref = targets.pop(_id(row), None)
+        scenario, case_id = _id(row)
+        ref = targets.pop((scenario, case_id), None)
         if ref is None or row["checkpoint_id"] != ref[0]:
             raise ValueError("Unknown, repeated or mismatched answer pair")
         expected = ref[1]
         row["required"] = list(expected)
-        for name in ("compact", "handoff"):
+        for name in ARMS[scenario]:
             arm = row.get(name)
             if not isinstance(arm, dict) or not isinstance(arm.get("answers"), dict):
                 raise ValueError("Both arms need an answers object")

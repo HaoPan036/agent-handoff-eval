@@ -2,7 +2,10 @@
 
 [English](../README.md) · [采集与恢复详解](capture.md) · [实验设计和数据格式](protocol.md) · [开发过程](development-log.md) · [版本记录](../CHANGELOG.md)
 
-这个工具用来回答一个问题。长任务中途换会话，写交接文档和原生压缩，哪一种能以更少的 Token 正确完成任务？
+这个工具比较同一个 Agent 用两种方法完成同一项任务的表现。先看任务是否做对、有没有越界，再算每成功一次需要多少 Token。
+
+- **上下文恢复**对比原生压缩和写交接文档后换会话。
+- **历史回查**对比直接查 Git 和变更日志，以及在相同权限下多一个可选的 Fix Echo 命令。
 
 历史记录能帮你找出值得重跑的任务，真正的胜负要看相同起点下的验收结果。`scan`、`audit`、`plan`、`replay`、`capture`、`score` 和 `grade` 都在本机离线运行，不调用模型、不发送上下文，也不执行历史记录里的命令。
 
@@ -22,6 +25,41 @@ python3 run.py grade examples/probes/rubric.jsonl examples/probes/answers.jsonl
 `plan` 在临时目录里生成计划。`replay` 能从合成记录里核对出两个回合，其中一个发生了多次压缩，需要复核。报告里的 `new_tokens` 为 0，历史请求消耗另列。
 
 评分用的是另一组合成样例。两组各做四道题，分别通过两道。原生压缩总共用了 3,600 Token，平均每道成功的题消耗 1,800。交接组总共用了 3,300 Token，每道成功的题消耗 1,650，但违反了一次任务范围。这些是演示用的合成数据。
+
+## 回查修复后的反馈
+
+哪次提交修复了重复提醒？之后有没有收到新的反馈？如果有，需要给出首次记录这条反馈的提交、文件和行号。周报回顾同一件事不算新反馈，有人来信也只说明收到了报告，故障是否复发还要另行验证。
+
+**看评分示例**。以下命令使用预先写好的虚构作答与 Token 数。三道题中两组各通过一道，能看到引用旧提交、漏掉来信、把回顾当成新反馈，以及答对但越界各自怎样影响结果。
+
+```sh
+python3 run.py grade examples/history_lookup/rubric.jsonl examples/history_lookup/answers.jsonl --json
+```
+
+**验证检索路径**。用 Git 2.39 或更高版本跑第一条即可。若本机有可信的 Fix Echo 原型，可用 Python 3.10 或更高版本跑第二条。脚本只在新建的临时仓库里查询，结束后自动清理。
+
+```sh
+python3 -B examples/history_lookup/check.py
+python3 -B examples/history_lookup/check.py --fix-echo /path/to/fixecho.py
+```
+
+前两题都在 15 份周报之间夹了一封来信，下一次提交又删掉了它。第一题周报整行相同，第二题每期有编号。第三题只有带编号的回顾。脚本先核对 Git 找到的修复和来信出处，再检查 Fix Echo 的默认摘录、展开十条和缩小查询。没有来信时，`letter_visible` 为 `null`。脚本无法判断 Agent 会不会自行换关键词，也没有测量 Agent 的 Token。
+
+**准备真实对照**。以下命令只生成题目、两份独立的仓库和空白答卷，不启动 Agent。
+
+```sh
+demo=$(mktemp -d)
+python3 -B examples/history_lookup/prepare.py "$demo/lookup"
+cat "$demo/lookup/question.txt"
+```
+
+每题给同一 Agent 开两个独立会话，固定模型、推理设置、预算和只读权限。两组拿到相同问题，各自只看到一个仓库，如 `case-1/git` 和 `case-1/fix_echo`。第二组额外提供 Fix Echo 命令。运行环境需隔离上级目录、评分文件、脚本和其他会话，避免泄露答案。
+
+按[评测协议](protocol.md#run-a-history-lookup-pair)在生成的 `answers.jsonl` 填入实际回答、越界记录和四段用量。未测的留空，不能用 0 代替。填完后运行以下命令。
+
+```sh
+python3 run.py grade examples/history_lookup/rubric.jsonl "$demo/lookup/answers.jsonl" --json
+```
 
 ## 在日常工作中积累样本
 
@@ -193,4 +231,4 @@ python3 run.py trial examples/trial/fixtures.jsonl examples/trial/rubric.jsonl \
 python3 run.py score "$HOME/handoff-trial-01/pairs.jsonl" --json
 ```
 
-报告会按客户端和模型分组，列出通过率、每个成功任务的 Token、各项要求通过数量、仅一方通过的题数和越权次数。没有成功案例时，单次成功成本显示为 `null`。总 Token 包括缓存读取，不能直接折算成费用。
+报告按场景、证据类型、客户端和模型分组，列出通过率、每个成功任务的 Token、各项要求通过数量、仅一方通过的题数和越权次数。历史回查使用 `scenario=history_lookup`，并用 `evidence=synthetic` 标记虚构成绩、`evidence=agent` 标记真实运行。旧版交接输入和报告保持原格式。没有成功案例时，单次成功成本显示为 `null`。总 Token 包括缓存读取，不能直接折算成费用。
